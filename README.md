@@ -4,7 +4,7 @@ A World of Warcraft addon that shows your online friends in a small panel you ca
 
 ## Features
 
-- **Online friends at a glance.** Lists your online character friends and Battle.net friends, with level, class colors and AFK/DND tags. The panel grows and shrinks with the number of friends online, or can be set to a fixed size that scrolls. Drag the corner to resize it, set its opacity, and it remembers where you put it.
+- **Online friends at a glance.** Lists your online character friends and Battle.net friends, with level, class colors and AFK/DND tags. The panel can grow and shrink to fit your friends list, or you can drag its corner to a fixed size and scroll. The background and the text each have their own opacity setting, and the panel remembers where you put it.
 - **FriendGroups support.** If you use the FriendGroups addon, friends are shown under the same groups, in the same order. Click a group heading to collapse it.
 - **Two-line names.** Choose what each friend's two lines show: character name, real name, FriendGroups nickname or BattleTag on top. The second line can also show their location, their level, race and class, or their other FriendGroups groups. The level number beside each name can be turned off.
 - **Filters.** Hide Battle.net friends who are only in the app, friends playing a different version of WoW than you, or friends who are AFK or DND.
@@ -35,7 +35,7 @@ To update, delete the old `FriendsForever` folder and repeat these steps.
 
 ## Using it
 
-Type `/ff` to show or hide the panel. Drag it by its title or any row to move it, and drag the grip in its bottom-right corner to resize it. By default only the width can be dragged and the height follows the list; turn off **Fit height to friends list** in the settings to set the height too, and scroll the list with the mouse wheel.
+Type `/ff` to show or hide the panel. Drag it by its title or any row to move it, and drag the grip in its bottom-right corner to resize it. By default the height follows the list, so only the width can be dragged. In the settings, **Fit height to friends list** and **Fit width to longest line** control which sizes follow the list; any size that doesn't follow it is set by dragging, and a list taller than the panel scrolls with the mouse wheel.
 
 | Command | What it does |
 |---|---|

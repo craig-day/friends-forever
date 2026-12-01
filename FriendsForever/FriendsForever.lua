@@ -21,7 +21,9 @@ local defaults = {
     width = PANEL_WIDTH,     -- set by dragging the resize grip
     height = 300,            -- used only when autoHeight is off
     autoHeight = true,       -- grow and shrink with the list instead of a fixed height
-    opacity = 100,           -- whole panel, in percent
+    autoWidth = false,       -- as wide as the longest line instead of a fixed width
+    bgOpacity = 100,         -- background layer, in percent
+    fgOpacity = 100,         -- text, rows and buttons, in percent
     leftClick  = "inspect", -- what clicking a friend does (see CLICK_ACTIONS)
     rightClick = "menu",
     headingField = "character", -- top line of each friend row
@@ -495,7 +497,7 @@ end
 -- UI
 ---------------------------------------------------------------------------
 
-local panel = CreateFrame("Frame", "FriendsForeverPanel", UIParent, BackdropTemplateMixin and "BackdropTemplate" or nil)
+local panel = CreateFrame("Frame", "FriendsForeverPanel", UIParent)
 panel:SetSize(PANEL_WIDTH, TITLE_HEIGHT + PADDING * 2 + HEADER_HEIGHT)
 panel:SetFrameStrata("MEDIUM")
 panel:SetClampedToScreen(true)
@@ -505,15 +507,26 @@ panel:EnableMouse(true)
 panel:RegisterForDrag("LeftButton")
 panel:Hide()
 
-if panel.SetBackdrop then
-    panel:SetBackdrop({
+-- The panel is two layers so each can have its own opacity: `bg` holds the
+-- backdrop (or EllesmereUI's themed shell), `fg` holds the title, rows and buttons.
+-- Neither takes the mouse, so dragging and the mouse wheel still reach the panel.
+local bg = CreateFrame("Frame", nil, panel, BackdropTemplateMixin and "BackdropTemplate" or nil)
+bg:SetAllPoints()
+bg:SetFrameLevel(panel:GetFrameLevel())
+
+local fg = CreateFrame("Frame", nil, panel)
+fg:SetAllPoints()
+fg:SetFrameLevel(panel:GetFrameLevel() + 2)
+
+if bg.SetBackdrop then
+    bg:SetBackdrop({
         bgFile   = "Interface\\Tooltips\\UI-Tooltip-Background",
         edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
         tile = true, tileSize = 16, edgeSize = 14,
         insets = { left = 3, right = 3, top = 3, bottom = 3 },
     })
-    panel:SetBackdropColor(0, 0, 0, 0.75)
-    panel:SetBackdropBorderColor(0.6, 0.6, 0.6, 1)
+    bg:SetBackdropColor(0, 0, 0, 0.75)
+    bg:SetBackdropBorderColor(0.6, 0.6, 0.6, 1)
 end
 
 panel:SetScript("OnDragStart", function(self)
@@ -525,11 +538,11 @@ panel:SetScript("OnDragStop", function(self)
     db.point = { point, relPoint, x, y }
 end)
 
-local title = panel:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+local title = fg:CreateFontString(nil, "OVERLAY", "GameFontNormal")
 title:SetPoint("TOPLEFT", PADDING + 2, -PADDING)
 title:SetText("Friends Online")
 
-local closeBtn = CreateFrame("Button", nil, panel, "UIPanelCloseButton")
+local closeBtn = CreateFrame("Button", nil, fg, "UIPanelCloseButton")
 closeBtn:SetSize(20, 20)
 closeBtn:SetPoint("TOPRIGHT", -1, -1)
 closeBtn:SetScript("OnClick", function()
@@ -537,13 +550,13 @@ closeBtn:SetScript("OnClick", function()
     panel:Hide()
 end)
 
-local emptyText = panel:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+local emptyText = fg:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
 emptyText:SetPoint("TOPLEFT", PADDING + 2, -(TITLE_HEIGHT + PADDING))
 emptyText:SetText("No friends online")
 
 -- Rows live in a clipped area under the title, so a panel shorter than the list
 -- cuts the list off cleanly and can be scrolled with the mouse wheel.
-local content = CreateFrame("Frame", nil, panel)
+local content = CreateFrame("Frame", nil, fg)
 content:SetPoint("TOPLEFT", 0, -TITLE_HEIGHT)
 content:SetPoint("BOTTOMRIGHT", 0, PADDING)
 content:SetClipsChildren(true)
@@ -565,10 +578,10 @@ local function SavePosition()
     db.point = { point, relPoint, x, y }
 end
 
-local grip = CreateFrame("Button", nil, panel)
+local grip = CreateFrame("Button", nil, fg)
 grip:SetSize(16, 16)
 grip:SetPoint("BOTTOMRIGHT", -2, 2)
-grip:SetFrameLevel(panel:GetFrameLevel() + 10) -- above the rows
+grip:SetFrameLevel(fg:GetFrameLevel() + 10) -- above the rows
 grip:SetNormalTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Up")
 grip:SetHighlightTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Highlight")
 grip:SetPushedTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Down")
@@ -723,6 +736,12 @@ local function SetupFriendRow(row, e)
     return height
 end
 
+-- Full width of a FontString's text, even when it's cut off to fit its row.
+local function TextWidth(fs)
+    if fs.GetUnboundedStringWidth then return fs:GetUnboundedStringWidth() end
+    return fs:GetStringWidth()
+end
+
 local entries = {} -- what's on display, kept so scrolling and resizing don't re-query friends
 local scroll = 0   -- pixels scrolled down when the panel is shorter than the list
 local inLayout = false
@@ -741,6 +760,23 @@ function Layout()
         total = total + heights[i]
     end
     if count == 0 then total = total + HEADER_HEIGHT end
+
+    if db.autoWidth then
+        -- Widest of the title (plus close button) and every row's text, counting
+        -- where that text starts: row padding, indent and the level column.
+        local levelW = db.showLevel and 22 or 1
+        local widest = TextWidth(title) + 2 + 26
+        for i = 1, count do
+            local e, row = entries[i], rows[i]
+            local left = (e.indent and 10 or 2) + levelW + 6
+            local text = TextWidth(row.name)
+            if row.sub:IsShown() then text = math.max(text, TextWidth(row.sub)) end
+            widest = math.max(widest, left + text + 2)
+        end
+        if count == 0 then widest = math.max(widest, TextWidth(emptyText) + 2) end
+        widest = math.ceil(widest + PADDING * 2)
+        panel:SetWidth(math.max(MIN_WIDTH, math.min(MAX_WIDTH, widest)))
+    end
 
     -- With "fit height" on, the panel is exactly as tall as its list; otherwise it
     -- keeps the size the user dragged it to and the list scrolls.
@@ -771,7 +807,8 @@ function Layout()
     end
 
     emptyText:SetShown(count == 0)
-    grip:SetShown(not db.locked)
+    -- Nothing to drag when both sizes follow the content.
+    grip:SetShown(not db.locked and not (db.autoWidth and db.autoHeight))
     inLayout = false
 end
 
@@ -794,18 +831,15 @@ panel:SetScript("OnSizeChanged", function() Layout() end)
 
 grip:SetScript("OnMouseDown", function(_, button)
     if button ~= "LeftButton" or db.locked then return end
-    if db.autoHeight then
-        -- Height follows the list, so only the width can be dragged.
-        local h = panel:GetHeight()
-        SetResizeLimits(MIN_WIDTH, h, MAX_WIDTH, h)
-    else
-        SetResizeLimits(MIN_WIDTH, MIN_HEIGHT, MAX_WIDTH, MAX_HEIGHT)
-    end
+    -- A size that follows the content is pinned, so only the other one can be dragged.
+    local w, h = panel:GetWidth(), panel:GetHeight()
+    SetResizeLimits(db.autoWidth and w or MIN_WIDTH, db.autoHeight and h or MIN_HEIGHT,
+        db.autoWidth and w or MAX_WIDTH, db.autoHeight and h or MAX_HEIGHT)
     panel:StartSizing("BOTTOMRIGHT")
 end)
 grip:SetScript("OnMouseUp", function()
     panel:StopMovingOrSizing()
-    db.width = math.floor(panel:GetWidth() + 0.5)
+    if not db.autoWidth then db.width = math.floor(panel:GetWidth() + 0.5) end
     if not db.autoHeight then db.height = math.floor(panel:GetHeight() + 0.5) end
     SavePosition()
     Layout()
@@ -813,9 +847,10 @@ end)
 
 -- Size and opacity from saved settings.
 local function ApplySize()
-    panel:SetWidth(db.width or PANEL_WIDTH)
+    if not db.autoWidth then panel:SetWidth(db.width or PANEL_WIDTH) end
     if not db.autoHeight then panel:SetHeight(db.height or defaults.height) end
-    panel:SetAlpha((db.opacity or 100) / 100)
+    bg:SetAlpha((db.bgOpacity or 100) / 100)
+    fg:SetAlpha((db.fgOpacity or 100) / 100)
     Layout()
 end
 
@@ -849,7 +884,7 @@ panel:SetScript("OnShow", Refresh)
 if EllesmereUI and EllesmereUI.RegisterSkin then
     EllesmereUI.RegisterSkin(ADDON_NAME, function(S)
         euiSkin = S
-        S.Shell(panel)
+        S.Shell(bg) -- the background layer, so the theme fades with Background opacity
         S.CloseButton(closeBtn)
         S.Font(title)
         S.Font(emptyText)
@@ -876,8 +911,14 @@ local OPTIONS = {
     { page = "Display", key = "autoHeight", kind = "toggle", label = "Fit height to friends list",
       tooltip = "The panel grows and shrinks with the number of friends online. Turn this off to set the height yourself with the resize grip in the bottom-right corner; the list then scrolls with the mouse wheel.",
       onChange = function() ApplySize() end },
-    { page = "Display", key = "opacity", kind = "slider", min = 20, max = 100, step = 5, label = "Opacity",
-      tooltip = "How see-through the whole panel is, in percent.",
+    { page = "Display", key = "autoWidth", kind = "toggle", label = "Fit width to longest line",
+      tooltip = "The panel is just wide enough for the longest name or second line showing. Turn this off to set the width yourself with the resize grip.",
+      onChange = function() ApplySize() end },
+    { page = "Display", key = "bgOpacity", kind = "slider", min = 0, max = 100, step = 5, label = "Background opacity",
+      tooltip = "How solid the panel's background and border are, in percent. 0 leaves just the text.",
+      onChange = function() ApplySize() end },
+    { page = "Display", key = "fgOpacity", kind = "slider", min = 20, max = 100, step = 5, label = "Text opacity",
+      tooltip = "How solid the title, names and buttons are, in percent.",
       onChange = function() ApplySize() end },
     { page = "Display", key = "headingField", kind = "choice", choices = NAME_FIELDS, label = "Name line",
       tooltip = "What to show on the first line of each friend. If a friend doesn't have it (character friends have no real name or BattleTag), another name is shown instead." },
@@ -1061,6 +1102,9 @@ events:SetScript("OnEvent", function(_, event, arg1)
         if arg1 ~= ADDON_NAME then return end
         FriendsForeverDB = FriendsForeverDB or {}
         db = FriendsForeverDB
+        if db.opacity then -- the single opacity setting became two
+            db.bgOpacity, db.fgOpacity, db.opacity = db.opacity, db.opacity, nil
+        end
         for k, v in pairs(defaults) do
             if db[k] == nil then db[k] = v end
         end
