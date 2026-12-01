@@ -52,6 +52,7 @@ local SUB_FIELDS = {
     { "battletag", "BattleTag" },
     { "location",  "Location" },
     { "levelraceclass", "Level, race and class" },
+    { "levelclass", "Level and class" },
     { "level",     "Level" },
     { "class",     "Class" },
     { "groups",    "Other FriendGroups groups" },
@@ -215,11 +216,12 @@ local function FieldText(d, field, group)
         return d.level and d.level > 0 and ("Level " .. d.level) or nil
     end
     if field == "class" then return NonEmpty(d.className) end
-    if field == "levelraceclass" then
-        -- "Level 60 Night Elf Druid", leaving out whatever this friend doesn't have.
+    if field == "levelraceclass" or field == "levelclass" then
+        -- "Level 60 Night Elf Druid" (or "Level 60 Druid"), leaving out whatever this
+        -- friend doesn't have.
         local parts = {}
         if d.level and d.level > 0 then parts[#parts + 1] = "Level " .. d.level end
-        parts[#parts + 1] = NonEmpty(d.raceName)
+        if field == "levelraceclass" then parts[#parts + 1] = NonEmpty(d.raceName) end
         parts[#parts + 1] = NonEmpty(d.className)
         if #parts == 0 then return nil end
         return table.concat(parts, " ")
