@@ -61,7 +61,7 @@ git tag -a v1.1.0 -m "v1.1.0"
 git push origin v1.1.0
 ```
 
-The CurseForge upload needs a `CF_API_KEY` repository secret holding a CurseForge API token, and the project's ID in `FriendsForever.toc` as `## X-Curse-Project-ID`.
+The CurseForge upload needs a `CF_API_KEY` repository secret holding a CurseForge API token. The project's ID is set in `FriendsForever.toc` as `## X-Curse-Project-ID`.
 
 ## Reporting problems
 
