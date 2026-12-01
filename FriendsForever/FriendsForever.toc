@@ -1,0 +1,9 @@
+## Interface: 16001, 11509, 120005, 110207
+## Title: Friends Forever
+## Notes: Shows your online friends in a movable panel.
+## Author: Craig
+## Version: 1.0.0
+## SavedVariables: FriendsForeverDB
+## OptionalDeps: FriendGroups, EllesmereUI
+
+FriendsForever.lua

@@ -1,0 +1,59 @@
+# Friends Forever
+
+A World of Warcraft addon that shows your online friends in a small panel you can move anywhere on screen. It's built for WoW Forever and also loads on Retail and Classic Era.
+
+## Features
+
+- **Online friends at a glance.** Lists your online character friends and Battle.net friends, with level, class colors and AFK/DND tags. The panel grows and shrinks with the number of friends online, and remembers where you put it.
+- **FriendGroups support.** If you use the FriendGroups addon, friends are shown under the same groups, in the same order. Click a group heading to collapse it.
+- **Two-line names.** Choose what each friend's two lines show: character name, real name, FriendGroups nickname or BattleTag on top. The second line can also show their location or their other FriendGroups groups.
+- **Filters.** Hide Battle.net friends who are only in the app, or who are playing a different version of WoW than you.
+- **Configurable clicks.** Left-click inspects a friend by default. Right-click opens a menu to whisper, invite or inspect. Either click can be set to any of these.
+- **EllesmereUI support.** With [EllesmereUI](https://www.curseforge.com/wow/addons/ellesmereui) installed, the panel uses your EllesmereUI theme and the settings also appear in the EllesmereUI options window.
+
+## Installing
+
+Friends Forever isn't on CurseForge yet, so for now you install it by hand.
+
+1. On this page, click the green **Code** button, then **Download ZIP**.
+2. Open the downloaded `friends-forever-main.zip`. Inside the `friends-forever-main` folder is a folder called **`FriendsForever`**.
+3. Copy the `FriendsForever` folder into your AddOns folder for the version of WoW you play:
+
+   | Game version | AddOns folder |
+   |---|---|
+   | WoW Forever | `World of Warcraft\_forever_\Interface\AddOns` |
+   | Retail | `World of Warcraft\_retail_\Interface\AddOns` |
+   | Classic Era | `World of Warcraft\_classic_era_\Interface\AddOns` |
+
+   The `World of Warcraft` folder is wherever Battle.net installed the game, for example `C:\Program Files (x86)\World of Warcraft`. In the Battle.net app you can find it with the gear icon next to the Play button, then **Show in Explorer**.
+
+   When you're done, the addon's files should be at `...\Interface\AddOns\FriendsForever\FriendsForever.toc`. If you end up with `FriendsForever\FriendsForever\...` or `friends-forever-main\FriendsForever\...`, WoW won't find it: move the inner `FriendsForever` folder up so it sits directly in `AddOns`.
+
+4. Start WoW, or type `/reload` if you're already in game. If the addon list on the character screen says it's out of date, tick **Load out of date AddOns**.
+
+To update, delete the old `FriendsForever` folder and repeat these steps.
+
+## Using it
+
+Type `/ff` to show or hide the panel. Drag it by its title or any row to move it.
+
+| Command | What it does |
+|---|---|
+| `/ff` | Show or hide the panel |
+| `/ff options` | Open the settings |
+| `/ff lock` / `/ff unlock` | Stop or allow dragging the panel |
+| `/ff bnet` | Show or hide Battle.net friends |
+| `/ff groups` | Turn FriendGroups grouping on or off |
+| `/ff reset` | Move the panel back to the middle of the screen |
+
+All settings are in **Game Menu → Options → AddOns → Friends Forever**, and in the EllesmereUI options window if you use EllesmereUI.
+
+**About inspecting:** WoW only lets addons inspect players who are nearby and in your group, or who you have targeted or focused. For anyone else, the panel tells you in chat why it can't inspect them.
+
+## Reporting problems
+
+Open an issue on this repository. To see Lua errors in game, type `/console scriptErrors 1` and include the error text in your report.
+
+## License
+
+[MIT](LICENSE)

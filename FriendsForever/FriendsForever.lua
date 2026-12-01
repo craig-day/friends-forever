@@ -1,0 +1,962 @@
+-- Friends Forever: a movable panel listing your online friends.
+local ADDON_NAME = ...
+
+local HEADER_HEIGHT = 16 -- FriendGroups group heading rows
+local LINE_HEIGHT   = 13 -- each text line in a friend row
+local PANEL_WIDTH  = 240
+local TITLE_HEIGHT = 22
+local PADDING      = 6
+local MAX_ROWS     = 40
+
+local defaults = {
+    shown  = true,
+    locked = false,
+    showBNet = true,
+    useGroups = true, -- group by FriendGroups groups when that addon is loaded
+    inGameOnly = false,      -- hide Battle.net friends who aren't logged into WoW
+    sameProjectOnly = false, -- hide friends playing a different WoW version/ruleset
+    leftClick  = "inspect", -- what clicking a friend does (see CLICK_ACTIONS)
+    rightClick = "menu",
+    headingField = "character", -- top line of each friend row
+    subField     = "location",  -- second line of each friend row ("none" = one line)
+    point  = { "CENTER", "CENTER", 0, 0 },
+}
+
+-- Choices for the two lines of a friend row. Order here is the order in the dropdowns.
+local NAME_FIELDS = {
+    { "character", "Character name" },
+    { "realname",  "Real name" },
+    { "nickname",  "Nickname (FriendGroups)" },
+    { "battletag", "BattleTag" },
+}
+local SUB_FIELDS = {
+    { "none",      "Nothing (single line)" },
+    { "character", "Character name" },
+    { "realname",  "Real name" },
+    { "nickname",  "Nickname (FriendGroups)" },
+    { "battletag", "BattleTag" },
+    { "location",  "Location" },
+    { "groups",    "Other FriendGroups groups" },
+}
+local CLICK_ACTIONS = {
+    { "inspect", "Inspect" },
+    { "whisper", "Whisper" },
+    { "invite",  "Invite to group" },
+    { "menu",    "Open menu" },
+    { "none",    "Do nothing" },
+}
+
+-- FriendGroups stores group membership in friend notes: "note text#Group A#Group B".
+local FG_NO_GROUP  = "[No Group]"
+local FG_FAVORITES = "[Favorites]"
+
+local db
+local rows = {}
+
+---------------------------------------------------------------------------
+-- Helpers
+---------------------------------------------------------------------------
+
+-- Map localized class names ("Paladin") to class tokens ("PALADIN") for colors.
+local classTokenByName = {}
+local function BuildClassLookup()
+    for token, name in pairs(LOCALIZED_CLASS_NAMES_MALE or {}) do
+        classTokenByName[name] = token
+    end
+    for token, name in pairs(LOCALIZED_CLASS_NAMES_FEMALE or {}) do
+        classTokenByName[name] = token
+    end
+end
+
+local function ClassColor(className)
+    local token = className and classTokenByName[className]
+    local colors = CUSTOM_CLASS_COLORS or RAID_CLASS_COLORS
+    local c = token and colors and colors[token]
+    if c then return c.r, c.g, c.b end
+    return 1, 1, 1
+end
+
+local function StatusTag(afk, dnd)
+    if afk then return " |cffffcc00<AFK>|r" end
+    if dnd then return " |cffff4040<DND>|r" end
+    return ""
+end
+
+local function SendWhisper(target, isBNet)
+    if isBNet then
+        if ChatFrame_SendBNetTell then
+            ChatFrame_SendBNetTell(target)
+        elseif ChatFrameUtil and ChatFrameUtil.SendBNetTell then
+            ChatFrameUtil.SendBNetTell(target)
+        end
+    else
+        if ChatFrame_SendTell then
+            ChatFrame_SendTell(target)
+        elseif ChatFrameUtil and ChatFrameUtil.SendTell then
+            ChatFrameUtil.SendTell(target)
+        end
+    end
+end
+
+local function IsFriendGroupsLoaded()
+    if C_AddOns and C_AddOns.IsAddOnLoaded then
+        return C_AddOns.IsAddOnLoaded("FriendGroups")
+    end
+    return IsAddOnLoaded and IsAddOnLoaded("FriendGroups")
+end
+
+local function UsingGroups()
+    return db.useGroups and IsFriendGroupsLoaded()
+end
+
+-- Same parsing FriendGroups uses: everything after the first "#", split on "#".
+local function ParseGroups(note)
+    local groups = {}
+    if type(note) == "string" then
+        local tail = note:match("#.*")
+        if tail then
+            for g in tail:gmatch("[^#]+") do
+                groups[#groups + 1] = g
+            end
+        end
+    end
+    return groups
+end
+
+-- FriendGroups nicknames live in the note as "@[Nickname]" (Battle.net friends only).
+local function ParseNickname(note)
+    if type(note) ~= "string" then return nil end
+    local nick = note:match("@%[([^%]]*)%]")
+    if not nick then return nil end
+    nick = nick:gsub("[#<>@%[%]|%c]", ""):gsub("%s+", " "):match("^%s*(.-)%s*$")
+    return nick ~= "" and nick or nil
+end
+
+local CLIENT_LABELS = {
+    App  = "Battle.net app",
+    BSAp = "Battle.net mobile",
+}
+
+local function NonEmpty(s)
+    return type(s) == "string" and s ~= "" and s or nil
+end
+
+local function IsWoWAccount(game)
+    return game and game.isOnline and game.clientProgram == BNET_CLIENT_WOW
+end
+
+-- True when a WoW game account is on the same version/ruleset as us (so you can group).
+-- Same test FriendGroups uses: trust wowProjectID, else a filled-in realm means same project.
+local function IsSameProject(game)
+    if not IsWoWAccount(game) then return false end
+    local pid = game.wowProjectID
+    if type(pid) == "number" and pid > 0 then
+        return pid == WOW_PROJECT_ID
+    end
+    return (type(game.realmID) == "number" and game.realmID > 0)
+        or (type(game.realmName) == "string" and game.realmName ~= "")
+end
+
+-- A Battle.net friend can be logged into several clients at once (the app plus WoW).
+-- Prefer a WoW account on our ruleset, then any WoW account, then whatever Blizzard picked.
+local function PickGameAccount(index, acct)
+    local best = acct.gameAccountInfo
+    if IsSameProject(best) then return best end
+    local getNum = C_BattleNet.GetFriendNumGameAccounts
+    local getGame = C_BattleNet.GetFriendGameAccountInfo
+    if getNum and getGame then
+        for j = 1, getNum(index) or 0 do
+            local g = getGame(index, j)
+            if IsSameProject(g) then return g end
+            if IsWoWAccount(g) and not IsWoWAccount(best) then best = g end
+        end
+    end
+    return best
+end
+
+-- Text for one of the configurable fields; nil when this friend has no such value.
+-- `group` is the FriendGroups group the row is listed under (for "other groups").
+local function FieldText(d, field, group)
+    if field == "character" then return d.charName end
+    if field == "realname"  then return d.realName end
+    if field == "nickname"  then return d.nickname end
+    if field == "battletag" then return d.battleTag end
+    if field == "location"  then return d.location end
+    if field == "groups" then
+        local others = {}
+        for _, g in ipairs(d.groups) do
+            if g ~= group then others[#others + 1] = g end
+        end
+        if #others == 0 then return nil end
+        return (group and "Also in: " or "Groups: ") .. table.concat(others, ", ")
+    end
+    return nil
+end
+
+-- Top line: the chosen field, falling back to whatever name this friend does have
+-- (character friends have no real name, BattleTag or, usually, nickname).
+local function HeadingText(d)
+    return FieldText(d, db.headingField)
+        or d.nickname or d.charName or d.realName or d.battleTag or "?"
+end
+
+-- Second line: the chosen field, or nil to show a single line. Skipped when it would
+-- just repeat the heading (e.g. heading fell back to the character name).
+local function SubText(d, group)
+    if db.subField == "none" then return nil end
+    local text = FieldText(d, db.subField, group)
+    if text and text == HeadingText(d) then return nil end
+    return text
+end
+
+local function Print(msg)
+    print("|cff82c5ffFriends Forever|r: " .. msg)
+end
+
+local function Invite(name)
+    if C_PartyInfo and C_PartyInfo.InviteUnit then
+        C_PartyInfo.InviteUnit(name)
+    elseif InviteUnit then
+        InviteUnit(name)
+    end
+end
+
+-- WoW can only inspect a unit (target, focus, mouseover, party or raid member), not a
+-- name, so look for the friend among those.
+local function FindUnitForName(name)
+    if not name then return nil end
+    local base = name:match("^[^-]+")
+    local units = { "target", "focus", "mouseover" }
+    if IsInRaid() then
+        for i = 1, 40 do units[#units + 1] = "raid" .. i end
+    else
+        for i = 1, 4 do units[#units + 1] = "party" .. i end
+    end
+    for _, unit in ipairs(units) do
+        if UnitExists(unit) and UnitIsPlayer(unit) then
+            local n, realm = UnitName(unit)
+            local full = (realm and realm ~= "") and (n .. "-" .. realm) or n
+            if full == name or (n == base and not name:find("-", 1, true)) then
+                return unit
+            end
+        end
+    end
+end
+
+local function InspectFriend(d)
+    if not d.charName then
+        Print(HeadingText(d) .. " isn't logged into WoW, so there's nothing to inspect.")
+        return
+    end
+    local unit = FindUnitForName(d.inviteTo or d.charName)
+    if unit and CanInspect(unit) then
+        InspectUnit(unit)
+    else
+        Print(("Can't inspect %s. WoW only allows inspecting players who are nearby and in your group, targeted or focused."):format(d.charName))
+    end
+end
+
+local function WhisperFriend(d)
+    if d.whisperTo then SendWhisper(d.whisperTo, d.isBNet) end
+end
+
+local function InviteFriend(d)
+    if d.inviteTo then
+        Invite(d.inviteTo)
+    else
+        Print(("Can't invite %s: they aren't playing your version of WoW."):format(HeadingText(d)))
+    end
+end
+
+local menuFrame -- fallback dropdown for clients without MenuUtil
+
+local function OpenFriendMenu(owner, d)
+    local title = HeadingText(d)
+    if MenuUtil and MenuUtil.CreateContextMenu then
+        MenuUtil.CreateContextMenu(owner, function(_, root)
+            root:CreateTitle(title)
+            root:CreateButton("Whisper", function() WhisperFriend(d) end)
+            local invite = root:CreateButton("Invite to group", function() InviteFriend(d) end)
+            if not d.inviteTo then invite:SetEnabled(false) end
+            local inspect = root:CreateButton("Inspect", function() InspectFriend(d) end)
+            if not d.charName then inspect:SetEnabled(false) end
+        end)
+    elseif UIDropDownMenu_Initialize then
+        menuFrame = menuFrame or CreateFrame("Frame", "FriendsForeverMenu", UIParent, "UIDropDownMenuTemplate")
+        UIDropDownMenu_Initialize(menuFrame, function()
+            local function add(text, func, disabled, isTitle)
+                local info = UIDropDownMenu_CreateInfo()
+                info.text, info.func, info.notCheckable = text, func, true
+                info.disabled, info.isTitle = disabled, isTitle
+                UIDropDownMenu_AddButton(info)
+            end
+            add(title, nil, nil, true)
+            add("Whisper", function() WhisperFriend(d) end)
+            add("Invite to group", function() InviteFriend(d) end, not d.inviteTo)
+            add("Inspect", function() InspectFriend(d) end, not d.charName)
+        end, "MENU")
+        ToggleDropDownMenu(1, nil, menuFrame, "cursor", 0, 0)
+    else
+        WhisperFriend(d)
+    end
+end
+
+local function RunClickAction(action, owner, d)
+    if action == "inspect" then InspectFriend(d)
+    elseif action == "whisper" then WhisperFriend(d)
+    elseif action == "invite" then InviteFriend(d)
+    elseif action == "menu" then OpenFriendMenu(owner, d)
+    end
+end
+
+local function ActionLabel(action)
+    for _, choice in ipairs(CLICK_ACTIONS) do
+        if choice[1] == action then return choice[2] end
+    end
+end
+
+---------------------------------------------------------------------------
+-- Data collection
+---------------------------------------------------------------------------
+
+local function CollectFriends()
+    local list = {}
+
+    -- Character (in-game) friends
+    if C_FriendList and C_FriendList.GetNumFriends then
+        for i = 1, C_FriendList.GetNumFriends() do
+            local info = C_FriendList.GetFriendInfoByIndex(i)
+            if info and info.connected then
+                list[#list + 1] = {
+                    charName  = info.name,
+                    nickname  = ParseNickname(info.notes),
+                    whisperTo = info.name,
+                    inviteTo  = info.name,
+                    level     = info.level,
+                    className = info.className,
+                    location  = NonEmpty(info.area),
+                    afk       = info.afk,
+                    dnd       = info.dnd,
+                    groups    = ParseGroups(info.notes),
+                }
+            end
+        end
+    end
+
+    -- Battle.net friends (only those currently playing WoW are invitable)
+    if db.showBNet and C_BattleNet and C_BattleNet.GetFriendAccountInfo and BNGetNumFriends then
+        local numBNet = BNGetNumFriends() or 0
+        for i = 1, numBNet do
+            local acct = C_BattleNet.GetFriendAccountInfo(i)
+            local game = acct and PickGameAccount(i, acct)
+            local inWoW = IsWoWAccount(game)
+            local visible = game and game.isOnline
+            if db.inGameOnly and not inWoW then visible = false end
+            if db.sameProjectOnly and not IsSameProject(game) then visible = false end
+            if visible then
+                local charName = game.characterName
+                local entry = {
+                    isBNet    = true,
+                    realName  = NonEmpty(acct.accountName),
+                    battleTag = NonEmpty(acct.battleTag),
+                    nickname  = ParseNickname(acct.note),
+                    whisperTo = acct.accountName,
+                    afk       = acct.isAFK or game.isGameAFK,
+                    dnd       = acct.isDND or game.isGameBusy,
+                    groups    = ParseGroups(acct.note),
+                    favorite  = acct.isFavorite,
+                }
+                if inWoW and NonEmpty(charName) then
+                    local full = charName
+                    if not IsSameProject(game) then
+                        full = nil -- different WoW version: can't invite across rulesets
+                    elseif NonEmpty(game.realmName) and game.realmName ~= GetRealmName() then
+                        full = charName .. "-" .. game.realmName
+                    end
+                    entry.charName  = charName
+                    entry.inviteTo  = full
+                    entry.level     = game.characterLevel
+                    entry.className = game.className
+                    entry.location  = NonEmpty(game.areaName) or NonEmpty(game.richPresence)
+                else
+                    entry.location = NonEmpty(game.richPresence)
+                        or CLIENT_LABELS[game.clientProgram] or game.clientProgram
+                end
+                list[#list + 1] = entry
+            end
+        end
+    end
+
+    for _, d in ipairs(list) do
+        d.sortKey = HeadingText(d):lower()
+    end
+    table.sort(list, function(a, b) return a.sortKey < b.sortKey end)
+    return list
+end
+
+-- Order groups like FriendGroups: Favorites first, then the user's manual order
+-- (FriendGroups_SavedVars.group_order) or alphabetical, with [No Group] last.
+local function CompareGroups(a, b)
+    if a == b then return false end
+    if a == FG_FAVORITES then return true end
+    if b == FG_FAVORITES then return false end
+    if a == FG_NO_GROUP then return false end
+    if b == FG_NO_GROUP then return true end
+    local order = FriendGroups_SavedVars and FriendGroups_SavedVars.group_order
+    local ra, rb = order and order[a], order and order[b]
+    if ra and rb and ra ~= rb then return ra < rb end
+    if ra and not rb then return true end
+    if rb and not ra then return false end
+    return a < b
+end
+
+-- Turns the friend list into display entries: either plain friends, or
+-- group headers each followed by their (possibly collapsed) members.
+local function BuildDisplayList(list)
+    local entries = {}
+    if not UsingGroups() then
+        for _, d in ipairs(list) do
+            entries[#entries + 1] = { friend = d }
+        end
+        return entries
+    end
+
+    local showFavorites = FriendGroups_SavedVars and FriendGroups_SavedVars.add_favorite_group
+    local members, names = {}, {}
+    local function add(group, d)
+        if not members[group] then
+            members[group] = {}
+            names[#names + 1] = group
+        end
+        local m = members[group]
+        m[#m + 1] = d
+    end
+
+    for _, d in ipairs(list) do
+        if d.favorite and showFavorites then add(FG_FAVORITES, d) end
+        if #d.groups == 0 then
+            add(FG_NO_GROUP, d)
+        else
+            for _, g in ipairs(d.groups) do add(g, d) end
+        end
+    end
+
+    table.sort(names, CompareGroups)
+    for _, g in ipairs(names) do
+        local collapsed = db.collapsed[g]
+        entries[#entries + 1] = { header = g, count = #members[g], collapsed = collapsed }
+        if not collapsed then
+            for _, d in ipairs(members[g]) do
+                entries[#entries + 1] = { friend = d, indent = true, group = g }
+            end
+        end
+    end
+    return entries
+end
+
+---------------------------------------------------------------------------
+-- UI
+---------------------------------------------------------------------------
+
+local panel = CreateFrame("Frame", "FriendsForeverPanel", UIParent, BackdropTemplateMixin and "BackdropTemplate" or nil)
+panel:SetSize(PANEL_WIDTH, TITLE_HEIGHT + PADDING * 2 + HEADER_HEIGHT)
+panel:SetFrameStrata("MEDIUM")
+panel:SetClampedToScreen(true)
+panel:SetMovable(true)
+panel:EnableMouse(true)
+panel:RegisterForDrag("LeftButton")
+panel:Hide()
+
+if panel.SetBackdrop then
+    panel:SetBackdrop({
+        bgFile   = "Interface\\Tooltips\\UI-Tooltip-Background",
+        edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
+        tile = true, tileSize = 16, edgeSize = 14,
+        insets = { left = 3, right = 3, top = 3, bottom = 3 },
+    })
+    panel:SetBackdropColor(0, 0, 0, 0.75)
+    panel:SetBackdropBorderColor(0.6, 0.6, 0.6, 1)
+end
+
+panel:SetScript("OnDragStart", function(self)
+    if not db.locked then self:StartMoving() end
+end)
+panel:SetScript("OnDragStop", function(self)
+    self:StopMovingOrSizing()
+    local point, _, relPoint, x, y = self:GetPoint()
+    db.point = { point, relPoint, x, y }
+end)
+
+local title = panel:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+title:SetPoint("TOPLEFT", PADDING + 2, -PADDING)
+title:SetText("Friends Online")
+
+local closeBtn = CreateFrame("Button", nil, panel, "UIPanelCloseButton")
+closeBtn:SetSize(20, 20)
+closeBtn:SetPoint("TOPRIGHT", -1, -1)
+closeBtn:SetScript("OnClick", function()
+    db.shown = false
+    panel:Hide()
+end)
+
+local emptyText = panel:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+emptyText:SetPoint("TOPLEFT", PADDING + 2, -(TITLE_HEIGHT + PADDING))
+emptyText:SetText("No friends online")
+
+local Refresh -- defined below; header clicks need it
+
+-- EllesmereUI's skin facade, set when EUI is installed and skinning is on for us.
+-- Rows are created lazily, so each new row is skinned as it's built.
+local euiSkin
+
+local function SkinRow(row)
+    if not euiSkin then return end
+    euiSkin.Font(row.level)
+    euiSkin.Font(row.name)
+    euiSkin.Font(row.sub)
+end
+
+local function Row_OnEnter(self)
+    if self.header then
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:AddLine(self.header)
+        GameTooltip:AddLine(self.collapsed and "Click to expand" or "Click to collapse", 0.5, 0.8, 1)
+        GameTooltip:Show()
+        return
+    end
+    local d = self.data
+    if not d then return end
+    GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+    GameTooltip:AddLine(HeadingText(d))
+    if d.charName then GameTooltip:AddDoubleLine("Character", d.charName, 0.7, 0.7, 0.7, 1, 1, 1) end
+    if d.nickname then GameTooltip:AddDoubleLine("Nickname", d.nickname, 0.7, 0.7, 0.7, 1, 1, 1) end
+    if d.realName then GameTooltip:AddDoubleLine("Real name", d.realName, 0.7, 0.7, 0.7, 1, 1, 1) end
+    if d.battleTag then GameTooltip:AddDoubleLine("BattleTag", d.battleTag, 0.7, 0.7, 0.7, 1, 1, 1) end
+    if #d.groups > 0 then
+        GameTooltip:AddLine("Groups: " .. table.concat(d.groups, ", "), 1, 0.82, 0)
+    end
+    if d.level and d.level > 0 then
+        GameTooltip:AddLine(("Level %d %s"):format(d.level, d.className or ""), 1, 1, 1)
+    end
+    if d.location then
+        GameTooltip:AddLine(d.location, 0.8, 0.8, 0.8)
+    end
+    local left, right = ActionLabel(db.leftClick), ActionLabel(db.rightClick)
+    if db.leftClick ~= "none" or db.rightClick ~= "none" then
+        GameTooltip:AddLine(" ")
+        if db.leftClick ~= "none" and left then
+            GameTooltip:AddLine("Left-click: " .. left:lower(), 0.5, 0.8, 1)
+        end
+        if db.rightClick ~= "none" and right then
+            GameTooltip:AddLine("Right-click: " .. right:lower(), 0.5, 0.8, 1)
+        end
+    end
+    GameTooltip:Show()
+end
+
+local function Row_OnClick(self, button)
+    if self.header then
+        db.collapsed[self.header] = not db.collapsed[self.header] or nil
+        Refresh()
+        if self:IsMouseOver() then Row_OnEnter(self) end
+        return
+    end
+    local d = self.data
+    if not d then return end
+    GameTooltip:Hide()
+    RunClickAction(button == "RightButton" and db.rightClick or db.leftClick, self, d)
+end
+
+local function GetRow(i)
+    local row = rows[i]
+    if row then return row end
+
+    -- Rows vary in height (headings, one-line and two-line friends), so Refresh
+    -- positions them; here we only build the parts.
+    row = CreateFrame("Button", nil, panel)
+    row:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    row:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
+
+    row.level = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    row.level:SetWidth(22)
+    row.level:SetHeight(LINE_HEIGHT)
+    row.level:SetJustifyH("RIGHT")
+
+    row.name = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    row.name:SetHeight(LINE_HEIGHT)
+    row.name:SetPoint("LEFT", row.level, "RIGHT", 6, 0)
+    row.name:SetPoint("RIGHT", -2, 0)
+    row.name:SetJustifyH("LEFT")
+    row.name:SetWordWrap(false)
+
+    row.sub = row:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    row.sub:SetHeight(LINE_HEIGHT)
+    row.sub:SetPoint("TOPLEFT", row.name, "BOTTOMLEFT", 0, 0)
+    row.sub:SetPoint("RIGHT", -2, 0)
+    row.sub:SetJustifyH("LEFT")
+    row.sub:SetWordWrap(false)
+
+    row:SetScript("OnEnter", Row_OnEnter)
+    row:SetScript("OnLeave", GameTooltip_Hide)
+    row:SetScript("OnClick", Row_OnClick)
+    -- Let the panel still be dragged by grabbing a row.
+    row:RegisterForDrag("LeftButton")
+    row:SetScript("OnDragStart", function() panel:GetScript("OnDragStart")(panel) end)
+    row:SetScript("OnDragStop", function() panel:GetScript("OnDragStop")(panel) end)
+
+    SkinRow(row)
+    rows[i] = row
+    return row
+end
+
+-- Each Setup function fills a row and returns its height.
+local function SetupHeaderRow(row, e)
+    row.data, row.header, row.collapsed = nil, e.header, e.collapsed
+    row.level:ClearAllPoints()
+    row.level:SetPoint("LEFT", 2, 0)
+    row.level:SetText("")
+    row.name:SetText(("%s %s |cff999999(%d)|r"):format(e.collapsed and "+" or "-", e.header, e.count))
+    if euiSkin and euiSkin.IsEnabled() then
+        row.name:SetTextColor(euiSkin.GetAccentColor()) -- EllesmereUI accent instead of gold
+    else
+        row.name:SetTextColor(1, 0.82, 0)
+    end
+    row.sub:Hide()
+    return HEADER_HEIGHT
+end
+
+local function SetupFriendRow(row, e)
+    local d = e.friend
+    row.data, row.header, row.collapsed = d, nil, nil
+
+    local sub = SubText(d, e.group)
+    local height = sub and (LINE_HEIGHT * 2 + 3) or (LINE_HEIGHT + 3)
+
+    row.level:ClearAllPoints()
+    row.level:SetPoint("TOPLEFT", e.indent and 10 or 2, -2)
+    row.level:SetText(d.level and d.level > 0 and d.level or "")
+
+    row.name:SetText(HeadingText(d) .. StatusTag(d.afk, d.dnd))
+    if d.className then
+        row.name:SetTextColor(ClassColor(d.className))
+    elseif d.isBNet then
+        row.name:SetTextColor(0.51, 0.77, 1) -- Battle.net blue: online, but not in WoW
+    else
+        row.name:SetTextColor(1, 1, 1)
+    end
+
+    row.sub:SetText(sub or "")
+    row.sub:SetShown(sub ~= nil)
+    return height
+end
+
+function Refresh()
+    if not db or not panel:IsShown() then return end
+
+    local list = CollectFriends()
+    local entries = BuildDisplayList(list)
+    local count = math.min(#entries, MAX_ROWS)
+
+    local y = TITLE_HEIGHT + PADDING
+    for i = 1, count do
+        local e = entries[i]
+        local row = GetRow(i)
+        local height = e.header and SetupHeaderRow(row, e) or SetupFriendRow(row, e)
+        row:ClearAllPoints()
+        row:SetPoint("TOPLEFT", PADDING, -y)
+        row:SetPoint("RIGHT", panel, "RIGHT", -PADDING, 0)
+        row:SetHeight(height)
+        row:Show()
+        y = y + height
+    end
+    for i = count + 1, #rows do
+        rows[i].data, rows[i].header = nil, nil
+        rows[i]:Hide()
+    end
+
+    title:SetText(("Friends Online (%d)"):format(#list))
+    emptyText:SetShown(count == 0)
+    if count == 0 then y = y + HEADER_HEIGHT end
+    panel:SetHeight(y + PADDING)
+end
+
+local function ApplyPosition()
+    local p = db.point or defaults.point
+    panel:ClearAllPoints()
+    panel:SetPoint(p[1], UIParent, p[2], p[3], p[4])
+end
+
+local function SetShown(show)
+    db.shown = show
+    if show then
+        panel:Show()
+        if C_FriendList and C_FriendList.ShowFriends then
+            C_FriendList.ShowFriends() -- ask the server for fresh data
+        end
+        Refresh()
+    else
+        panel:Hide()
+    end
+end
+
+panel:SetScript("OnShow", Refresh)
+
+---------------------------------------------------------------------------
+-- EllesmereUI skin (see EllesmereUI's SKINNING_API.md). EUI runs this once at
+-- login, only if the user has third-party skinning on for this addon, and keeps
+-- the skinned frames in sync with theme changes by itself.
+---------------------------------------------------------------------------
+
+if EllesmereUI and EllesmereUI.RegisterSkin then
+    EllesmereUI.RegisterSkin(ADDON_NAME, function(S)
+        euiSkin = S
+        S.Shell(panel)
+        S.CloseButton(closeBtn)
+        S.Font(title)
+        S.Font(emptyText)
+        for _, row in ipairs(rows) do SkinRow(row) end
+        -- Group headings use the accent color directly, so repaint on live recolors.
+        S.OnLooksChanged(function() Refresh() end)
+        Refresh()
+    end)
+end
+
+---------------------------------------------------------------------------
+-- Options (Game Menu > Options > AddOns > Friends Forever)
+---------------------------------------------------------------------------
+
+-- One list of settings drives both the game's options page and the EllesmereUI
+-- plugin page, so they always offer the same things. `page` is the EllesmereUI tab.
+local OPTIONS = {
+    { page = "Display", key = "shown", kind = "toggle", label = "Show panel",
+      tooltip = "Show the Friends Forever panel. Same as typing /ff.",
+      onChange = function(value) SetShown(value) end },
+    { page = "Display", key = "locked", kind = "toggle", label = "Lock panel position",
+      tooltip = "Stop the panel from being dragged.",
+      onChange = function() end },
+    { page = "Display", key = "headingField", kind = "choice", choices = NAME_FIELDS, label = "Name line",
+      tooltip = "What to show on the first line of each friend. If a friend doesn't have it (character friends have no real name or BattleTag), another name is shown instead." },
+    { page = "Display", key = "subField", kind = "choice", choices = SUB_FIELDS, label = "Second line",
+      tooltip = "What to show under each friend's name. \"Other FriendGroups groups\" lists the friend's other groups besides the one they're shown under." },
+    { page = "Display", key = "useGroups", kind = "toggle", label = "Group by FriendGroups",
+      tooltip = "Show friends under the groups you set up in the FriendGroups addon. Has no effect if FriendGroups isn't loaded." },
+
+    { page = "Filters", key = "showBNet", kind = "toggle", label = "Show Battle.net friends",
+      tooltip = "Include Battle.net friends as well as your in-game character friends." },
+    { page = "Filters", key = "inGameOnly", kind = "toggle", label = "Only friends logged into WoW",
+      tooltip = "Hide Battle.net friends who are only online in the Battle.net app, on mobile, or in another game." },
+    { page = "Filters", key = "sameProjectOnly", kind = "toggle", label = "Only friends on my game version",
+      tooltip = "Hide friends playing a different version or ruleset of WoW (for example Retail or Classic Era while you're on Forever). These are the friends you can't group with." },
+
+    { page = "Clicks", key = "leftClick", kind = "choice", choices = CLICK_ACTIONS, label = "Left-click a friend",
+      tooltip = "What happens when you left-click a friend. Inspect only works on players who are nearby and in your group, targeted or focused." },
+    { page = "Clicks", key = "rightClick", kind = "choice", choices = CLICK_ACTIONS, label = "Right-click a friend",
+      tooltip = "What happens when you right-click a friend. \"Open menu\" shows Whisper, Invite and Inspect." },
+}
+local OPTION_PAGES = { "Display", "Filters", "Clicks" }
+
+local function OptionChanged(opt, value)
+    if opt.onChange then opt.onChange(value) else Refresh() end
+end
+
+local settingsCategory
+
+local function RegisterOptions()
+    if not (Settings and Settings.RegisterVerticalLayoutCategory and Settings.RegisterAddOnSetting) then
+        return -- older client without the Settings API; slash commands still work
+    end
+    local category = Settings.RegisterVerticalLayoutCategory("Friends Forever")
+    local createDropdown = Settings.CreateDropdown or Settings.CreateDropDown
+
+    for _, opt in ipairs(OPTIONS) do
+        local isToggle = opt.kind == "toggle"
+        if isToggle or (createDropdown and Settings.CreateControlTextContainer) then
+            local setting = Settings.RegisterAddOnSetting(category, "FRIENDSFOREVER_" .. opt.key:upper(), opt.key,
+                db, isToggle and Settings.VarType.Boolean or Settings.VarType.String, opt.label, defaults[opt.key])
+            setting:SetValueChangedCallback(function(_, value) OptionChanged(opt, value) end)
+            if isToggle then
+                Settings.CreateCheckbox(category, setting, opt.tooltip)
+            else
+                createDropdown(category, setting, function()
+                    local container = Settings.CreateControlTextContainer()
+                    for _, choice in ipairs(opt.choices) do
+                        container:Add(choice[1], choice[2])
+                    end
+                    return container:GetData()
+                end, opt.tooltip)
+            end
+        end
+    end
+
+    Settings.RegisterAddOnCategory(category)
+    settingsCategory = category
+end
+
+---------------------------------------------------------------------------
+-- EllesmereUI plugin page (see EllesmereUI's PLUGINS_API.md): a "Friends Forever"
+-- section in the EllesmereUI options sidebar with the same settings.
+---------------------------------------------------------------------------
+
+local function BuildEUIPage(pageName, parent, yOffset)
+    local W = EllesmereUI.Widgets
+    local y = yOffset
+    local _, h
+    _, h = W:SectionHeader(parent, pageName:upper(), y); y = y - h
+    for _, opt in ipairs(OPTIONS) do
+        if opt.page == pageName then
+            local get = function() return db[opt.key] end
+            local set = function(value)
+                db[opt.key] = value
+                OptionChanged(opt, value)
+            end
+            if opt.kind == "toggle" then
+                _, h = W:Toggle(parent, opt.label, y, get, set, opt.tooltip)
+            else
+                local values, order = {}, {}
+                for _, choice in ipairs(opt.choices) do
+                    values[choice[1]] = choice[2]
+                    order[#order + 1] = choice[1]
+                end
+                _, h = W:Dropdown(parent, opt.label, y, values, get, set, order, opt.tooltip)
+            end
+            y = y - h
+        end
+    end
+    return math.abs(y)
+end
+
+local function RegisterEUIPlugin()
+    if not (EllesmereUI and EllesmereUI.RegisterPlugin) then return end
+    EllesmereUI.RegisterPlugin(ADDON_NAME, {
+        label   = "Friends Forever",
+        modules = {
+            {
+                key         = "General",
+                title       = "Friends Forever",
+                description = "Your online friends in a movable panel.",
+                pages       = OPTION_PAGES,
+                buildPage   = BuildEUIPage,
+                onReset     = function()
+                    for _, opt in ipairs(OPTIONS) do
+                        db[opt.key] = defaults[opt.key]
+                    end
+                    SetShown(db.shown)
+                    Refresh()
+                    if EllesmereUI.RefreshPage then EllesmereUI:RefreshPage(true) end
+                end,
+            },
+        },
+    })
+end
+
+local function OpenOptions()
+    -- Prefer EllesmereUI's panel when it's installed; it refuses to open in combat.
+    if EllesmereUI and EllesmereUI.IsPluginRegistered and EllesmereUI.IsPluginRegistered(ADDON_NAME)
+        and EllesmereUI.OpenPlugin(ADDON_NAME) then
+        return
+    end
+    if settingsCategory and Settings.OpenToCategory then
+        Settings.OpenToCategory(settingsCategory:GetID())
+    else
+        print("|cff82c5ffFriends Forever|r: options panel isn't available on this client. Use /ff help.")
+    end
+end
+
+---------------------------------------------------------------------------
+-- Events
+---------------------------------------------------------------------------
+
+local events = CreateFrame("Frame")
+events:RegisterEvent("ADDON_LOADED")
+events:RegisterEvent("PLAYER_ENTERING_WORLD")
+events:RegisterEvent("FRIENDLIST_UPDATE")
+events:RegisterEvent("BN_FRIEND_INFO_CHANGED")
+events:RegisterEvent("BN_FRIEND_ACCOUNT_ONLINE")
+events:RegisterEvent("BN_FRIEND_ACCOUNT_OFFLINE")
+events:RegisterEvent("BN_CONNECTED")
+events:RegisterEvent("BN_DISCONNECTED")
+
+-- Coalesce bursts of friend events into a single refresh.
+local pending = false
+local function QueueRefresh()
+    if pending then return end
+    pending = true
+    C_Timer.After(0.2, function()
+        pending = false
+        Refresh()
+    end)
+end
+
+events:SetScript("OnEvent", function(_, event, arg1)
+    if event == "ADDON_LOADED" then
+        if arg1 ~= ADDON_NAME then return end
+        FriendsForeverDB = FriendsForeverDB or {}
+        db = FriendsForeverDB
+        for k, v in pairs(defaults) do
+            if db[k] == nil then db[k] = v end
+        end
+        db.collapsed = db.collapsed or {}
+        RegisterOptions()
+        RegisterEUIPlugin()
+        BuildClassLookup()
+        ApplyPosition()
+        events:UnregisterEvent("ADDON_LOADED")
+    elseif event == "PLAYER_ENTERING_WORLD" then
+        if db then SetShown(db.shown) end
+    else
+        QueueRefresh()
+    end
+end)
+
+-- Periodically nudge the server so in-game friend data (zones, levels) stays fresh.
+C_Timer.NewTicker(30, function()
+    if db and panel:IsShown() and C_FriendList and C_FriendList.ShowFriends then
+        C_FriendList.ShowFriends()
+    end
+end)
+
+---------------------------------------------------------------------------
+-- Slash commands
+---------------------------------------------------------------------------
+
+SLASH_FRIENDSFOREVER1 = "/ff"
+SLASH_FRIENDSFOREVER2 = "/friendsforever"
+SlashCmdList.FRIENDSFOREVER = function(msg)
+    msg = (msg or ""):lower():match("^%s*(.-)%s*$")
+    if msg == "" or msg == "toggle" then
+        SetShown(not panel:IsShown())
+    elseif msg == "show" then
+        SetShown(true)
+    elseif msg == "hide" then
+        SetShown(false)
+    elseif msg == "lock" then
+        db.locked = true
+        print("|cff82c5ffFriends Forever|r: panel locked.")
+    elseif msg == "unlock" then
+        db.locked = false
+        print("|cff82c5ffFriends Forever|r: panel unlocked.")
+    elseif msg == "bnet" then
+        db.showBNet = not db.showBNet
+        print("|cff82c5ffFriends Forever|r: Battle.net friends " .. (db.showBNet and "shown." or "hidden."))
+        Refresh()
+    elseif msg == "groups" then
+        db.useGroups = not db.useGroups
+        local state = db.useGroups and "on" or "off"
+        if db.useGroups and not IsFriendGroupsLoaded() then
+            state = state .. " (FriendGroups is not loaded, so the list stays flat)"
+        end
+        print("|cff82c5ffFriends Forever|r: FriendGroups grouping " .. state .. ".")
+        Refresh()
+    elseif msg == "options" or msg == "config" then
+        OpenOptions()
+    elseif msg == "reset" then
+        db.point = { unpack(defaults.point) }
+        ApplyPosition()
+        SetShown(true)
+    else
+        print("|cff82c5ffFriends Forever|r commands:")
+        print("  /ff - toggle the panel")
+        print("  /ff options - open the settings panel")
+        print("  /ff show | hide | lock | unlock | bnet | groups | reset")
+    end
+end
