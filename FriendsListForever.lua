@@ -30,6 +30,7 @@ local defaults = {
     headingField2 = "none",     -- ...then these if the friend doesn't have it,
     headingField3 = "none",     -- ...and finally the character name
     subField     = "location",  -- second line of each friend row ("none" = one line)
+    subExtraField = "none",     -- shown after the second line as "<second line> - <this>"
     point  = { "CENTER", "CENTER", 0, 0 },
 }
 
@@ -53,6 +54,9 @@ local SUB_FIELDS = {
     { "levelraceclass", "Level, race and class" },
     { "groups",    "Other FriendGroups groups" },
 }
+-- Same choices for the second line's additional info, where "none" just adds nothing.
+local SUB_EXTRA_FIELDS = { { "none", "Nothing" } }
+for i = 2, #SUB_FIELDS do SUB_EXTRA_FIELDS[#SUB_EXTRA_FIELDS + 1] = SUB_FIELDS[i] end
 local CLICK_ACTIONS = {
     { "inspect", "Inspect" },
     { "whisper", "Whisper" },
@@ -243,11 +247,21 @@ end
 
 -- Second line: the chosen field, or nil to show a single line. Skipped when it would
 -- just repeat the heading (e.g. heading fell back to the character name).
+-- The second line is "<second line> - <additional info>". Either part is left out
+-- when the friend doesn't have it or it would just repeat the name line (or the
+-- other part); with neither, the friend gets a single line.
 local function SubText(d, group)
-    if db.subField == "none" then return nil end
-    local text = FieldText(d, db.subField, group)
-    if text and text == HeadingText(d) then return nil end
-    return text
+    local heading = HeadingText(d)
+    local function part(field)
+        if not field or field == "none" then return nil end
+        local text = FieldText(d, field, group)
+        if text == heading then return nil end
+        return text
+    end
+    local main, extra = part(db.subField), part(db.subExtraField)
+    if extra == main then extra = nil end
+    if main and extra then return main .. " - " .. extra end
+    return main or extra
 end
 
 local function Print(msg)
@@ -1055,6 +1069,8 @@ local OPTIONS = {
       tooltip = "Shown when a friend has neither of the choices above. The character name is always the last fallback." },
     { page = "Display", key = "subField", kind = "choice", choices = SUB_FIELDS, label = "Second line",
       tooltip = "What to show under each friend's name. \"Other FriendGroups groups\" lists the friend's other groups besides the one they're shown under." },
+    { page = "Display", key = "subExtraField", kind = "choice", choices = SUB_EXTRA_FIELDS, label = "Second line additional info",
+      tooltip = "Added after the second line, as \"<second line> - <additional info>\". Shown on its own if the friend has nothing for the second line." },
     { page = "Display", key = "showLevel", kind = "toggle", label = "Show level",
       tooltip = "Show each friend's level to the left of their name." },
 
