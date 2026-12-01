@@ -26,7 +26,9 @@ local defaults = {
     fgOpacity = 100,         -- text, rows and buttons, in percent
     leftClick  = "inspect", -- what clicking a friend does (see CLICK_ACTIONS)
     rightClick = "menu",
-    headingField = "character", -- top line of each friend row
+    headingField = "character", -- top line of each friend row: first choice...
+    headingField2 = "none",     -- ...then these if the friend doesn't have it,
+    headingField3 = "none",     -- ...and finally the character name
     subField     = "location",  -- second line of each friend row ("none" = one line)
     point  = { "CENTER", "CENTER", 0, 0 },
 }
@@ -38,6 +40,9 @@ local NAME_FIELDS = {
     { "nickname",  "Nickname (FriendGroups)" },
     { "battletag", "BattleTag" },
 }
+-- Fallback steps for the name line; "none" skips straight to the character name.
+local NAME_FALLBACKS = { { "none", "None (use character name)" } }
+for _, choice in ipairs(NAME_FIELDS) do NAME_FALLBACKS[#NAME_FALLBACKS + 1] = choice end
 local SUB_FIELDS = {
     { "none",      "Nothing (single line)" },
     { "character", "Character name" },
@@ -220,11 +225,20 @@ local function FieldText(d, field, group)
     return nil
 end
 
--- Top line: the chosen field, falling back to whatever name this friend does have
--- (character friends have no real name, BattleTag or, usually, nickname).
+-- Top line: the first of the user's up to three choices this friend has, then the
+-- character name. Battle.net friends who aren't in WoW have no character name, so
+-- after that comes whatever name they do have.
+local HEADING_KEYS = { "headingField", "headingField2", "headingField3" }
+
 local function HeadingText(d)
-    return FieldText(d, db.headingField)
-        or d.nickname or d.charName or d.realName or d.battleTag or "?"
+    for _, key in ipairs(HEADING_KEYS) do
+        local field = db[key]
+        if field and field ~= "none" then
+            local text = FieldText(d, field)
+            if text then return text end
+        end
+    end
+    return d.charName or d.nickname or d.realName or d.battleTag or "?"
 end
 
 -- Second line: the chosen field, or nil to show a single line. Skipped when it would
@@ -937,7 +951,11 @@ local OPTIONS = {
       tooltip = "How solid the title, names and buttons are, in percent.",
       onChange = function() ApplySize() end },
     { page = "Display", key = "headingField", kind = "choice", choices = NAME_FIELDS, label = "Name line",
-      tooltip = "What to show on the first line of each friend. If a friend doesn't have it (character friends have no real name or BattleTag), another name is shown instead." },
+      tooltip = "What to show on the first line of each friend. If a friend doesn't have it (character friends have no real name or BattleTag), the fallbacks below are tried, and then the character name." },
+    { page = "Display", key = "headingField2", kind = "choice", choices = NAME_FALLBACKS, label = "Name line fallback",
+      tooltip = "Shown when a friend doesn't have the name line's first choice. The character name is always the last fallback." },
+    { page = "Display", key = "headingField3", kind = "choice", choices = NAME_FALLBACKS, label = "Name line second fallback",
+      tooltip = "Shown when a friend has neither of the choices above. The character name is always the last fallback." },
     { page = "Display", key = "subField", kind = "choice", choices = SUB_FIELDS, label = "Second line",
       tooltip = "What to show under each friend's name. \"Other FriendGroups groups\" lists the friend's other groups besides the one they're shown under." },
     { page = "Display", key = "showLevel", kind = "toggle", label = "Show level",
