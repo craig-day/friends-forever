@@ -1,3 +1,5 @@
+<img src="assets/logo.png" alt="Friends Forever logo" width="128" align="right">
+
 # Friends Forever
 
 A World of Warcraft addon that shows your online friends in a small panel you can move anywhere on screen. It's built for WoW Forever and also loads on Retail and Classic Era.

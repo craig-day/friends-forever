@@ -1,0 +1,43 @@
+﻿<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#24476f"/>
+      <stop offset="1" stop-color="#102038"/>
+    </linearGradient>
+    <linearGradient id="person" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffd76a"/>
+      <stop offset="1" stop-color="#e0a52e"/>
+    </linearGradient>
+    <clipPath id="tile">
+      <rect width="512" height="512" rx="96"/>
+    </clipPath>
+    <!-- Upper half only: the middle link's top arc is redrawn over its neighbours
+         so the three links look interlocked. -->
+    <clipPath id="upper">
+      <rect x="0" y="0" width="512" height="322"/>
+    </clipPath>
+    <!-- One chain link: dark outline under a light ring, so crossings read clearly. -->
+    <g id="link">
+      <ellipse rx="44" ry="26" fill="none" stroke="#102038" stroke-width="20"/>
+      <ellipse rx="44" ry="26" fill="none" stroke="#dfe7f0" stroke-width="11"/>
+    </g>
+  </defs>
+
+  <g clip-path="url(#tile)">
+    <rect width="512" height="512" fill="url(#bg)"/>
+
+    <!-- Two friends -->
+    <g fill="url(#person)">
+      <circle cx="128" cy="182" r="50"/>
+      <path d="M48 512 V330 A80 80 0 0 1 208 330 V512 Z"/>
+      <circle cx="384" cy="182" r="50"/>
+      <path d="M304 512 V330 A80 80 0 0 1 464 330 V512 Z"/>
+    </g>
+
+    <!-- Three interlocked links between them -->
+    <use href="#link" x="256" y="322"/>
+    <use href="#link" x="192" y="322"/>
+    <use href="#link" x="320" y="322"/>
+    <use href="#link" x="256" y="322" clip-path="url(#upper)"/>
+  </g>
+</svg>
