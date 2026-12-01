@@ -4,7 +4,7 @@ A World of Warcraft addon that shows your online friends in a small panel you ca
 
 ## Features
 
-- **Online friends at a glance.** Lists your online character friends and Battle.net friends, with level, class colors and AFK/DND tags. The panel grows and shrinks with the number of friends online, and remembers where you put it.
+- **Online friends at a glance.** Lists your online character friends and Battle.net friends, with level, class colors and AFK/DND tags. The panel grows and shrinks with the number of friends online, or can be set to a fixed size that scrolls. Drag the corner to resize it, set its opacity, and it remembers where you put it.
 - **FriendGroups support.** If you use the FriendGroups addon, friends are shown under the same groups, in the same order. Click a group heading to collapse it.
 - **Two-line names.** Choose what each friend's two lines show: character name, real name, FriendGroups nickname or BattleTag on top. The second line can also show their location, their level, race and class, or their other FriendGroups groups. The level number beside each name can be turned off.
 - **Filters.** Hide Battle.net friends who are only in the app, friends playing a different version of WoW than you, or friends who are AFK or DND.
@@ -35,16 +35,16 @@ To update, delete the old `FriendsForever` folder and repeat these steps.
 
 ## Using it
 
-Type `/ff` to show or hide the panel. Drag it by its title or any row to move it.
+Type `/ff` to show or hide the panel. Drag it by its title or any row to move it, and drag the grip in its bottom-right corner to resize it. By default only the width can be dragged and the height follows the list; turn off **Fit height to friends list** in the settings to set the height too, and scroll the list with the mouse wheel.
 
 | Command | What it does |
 |---|---|
 | `/ff` | Show or hide the panel |
 | `/ff options` | Open the settings |
-| `/ff lock` / `/ff unlock` | Stop or allow dragging the panel |
+| `/ff lock` / `/ff unlock` | Stop or allow moving and resizing the panel |
 | `/ff bnet` | Show or hide Battle.net friends |
 | `/ff groups` | Turn FriendGroups grouping on or off |
-| `/ff reset` | Move the panel back to the middle of the screen |
+| `/ff reset` | Move the panel back to the middle of the screen at its original size |
 
 All settings are in **Game Menu → Options → AddOns → Friends Forever**, and in the EllesmereUI options window if you use EllesmereUI.
 

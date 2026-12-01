@@ -18,6 +18,10 @@ local defaults = {
     hideAFK = false,         -- hide friends who are AFK
     hideDND = false,         -- hide friends who are DND (busy)
     showLevel = true,        -- level number to the left of each friend
+    width = PANEL_WIDTH,     -- set by dragging the resize grip
+    height = 300,            -- used only when autoHeight is off
+    autoHeight = true,       -- grow and shrink with the list instead of a fixed height
+    opacity = 100,           -- whole panel, in percent
     leftClick  = "inspect", -- what clicking a friend does (see CLICK_ACTIONS)
     rightClick = "menu",
     headingField = "character", -- top line of each friend row
@@ -496,6 +500,7 @@ panel:SetSize(PANEL_WIDTH, TITLE_HEIGHT + PADDING * 2 + HEADER_HEIGHT)
 panel:SetFrameStrata("MEDIUM")
 panel:SetClampedToScreen(true)
 panel:SetMovable(true)
+panel:SetResizable(true)
 panel:EnableMouse(true)
 panel:RegisterForDrag("LeftButton")
 panel:Hide()
@@ -536,7 +541,40 @@ local emptyText = panel:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
 emptyText:SetPoint("TOPLEFT", PADDING + 2, -(TITLE_HEIGHT + PADDING))
 emptyText:SetText("No friends online")
 
+-- Rows live in a clipped area under the title, so a panel shorter than the list
+-- cuts the list off cleanly and can be scrolled with the mouse wheel.
+local content = CreateFrame("Frame", nil, panel)
+content:SetPoint("TOPLEFT", 0, -TITLE_HEIGHT)
+content:SetPoint("BOTTOMRIGHT", 0, PADDING)
+content:SetClipsChildren(true)
+
+local MIN_WIDTH, MAX_WIDTH = 160, 600
+local MIN_HEIGHT, MAX_HEIGHT = TITLE_HEIGHT + PADDING * 2 + HEADER_HEIGHT, 1000
+
+local function SetResizeLimits(minW, minH, maxW, maxH)
+    if panel.SetResizeBounds then
+        panel:SetResizeBounds(minW, minH, maxW, maxH)
+    else -- older clients
+        panel:SetMinResize(minW, minH)
+        panel:SetMaxResize(maxW, maxH)
+    end
+end
+
+local function SavePosition()
+    local point, _, relPoint, x, y = panel:GetPoint()
+    db.point = { point, relPoint, x, y }
+end
+
+local grip = CreateFrame("Button", nil, panel)
+grip:SetSize(16, 16)
+grip:SetPoint("BOTTOMRIGHT", -2, 2)
+grip:SetFrameLevel(panel:GetFrameLevel() + 10) -- above the rows
+grip:SetNormalTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Up")
+grip:SetHighlightTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Highlight")
+grip:SetPushedTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Down")
+
 local Refresh -- defined below; header clicks need it
+local Layout
 
 -- EllesmereUI's skin facade, set when EUI is installed and skinning is on for us.
 -- Rows are created lazily, so each new row is skinned as it's built.
@@ -606,7 +644,7 @@ local function GetRow(i)
 
     -- Rows vary in height (headings, one-line and two-line friends), so Refresh
     -- positions them; here we only build the parts.
-    row = CreateFrame("Button", nil, panel)
+    row = CreateFrame("Button", nil, content)
     row:RegisterForClicks("LeftButtonUp", "RightButtonUp")
     row:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
 
@@ -685,34 +723,100 @@ local function SetupFriendRow(row, e)
     return height
 end
 
-function Refresh()
-    if not db or not panel:IsShown() then return end
+local entries = {} -- what's on display, kept so scrolling and resizing don't re-query friends
+local scroll = 0   -- pixels scrolled down when the panel is shorter than the list
+local inLayout = false
 
-    local list = CollectFriends()
-    local entries = BuildDisplayList(list)
+-- Positions the rows for the current size and scroll. Cheap; runs while resizing.
+function Layout()
+    if not db or inLayout then return end
+    inLayout = true
+
     local count = math.min(#entries, MAX_ROWS)
-
-    local y = TITLE_HEIGHT + PADDING
+    local heights, total = {}, PADDING
     for i = 1, count do
         local e = entries[i]
         local row = GetRow(i)
-        local height = e.header and SetupHeaderRow(row, e) or SetupFriendRow(row, e)
+        heights[i] = e.header and SetupHeaderRow(row, e) or SetupFriendRow(row, e)
+        total = total + heights[i]
+    end
+    if count == 0 then total = total + HEADER_HEIGHT end
+
+    -- With "fit height" on, the panel is exactly as tall as its list; otherwise it
+    -- keeps the size the user dragged it to and the list scrolls.
+    local visible
+    if db.autoHeight then
+        panel:SetHeight(TITLE_HEIGHT + total + PADDING)
+        visible, scroll = total, 0
+    else
+        visible = panel:GetHeight() - TITLE_HEIGHT - PADDING
+        scroll = math.max(0, math.min(scroll, total - visible))
+    end
+
+    local y = PADDING
+    for i = 1, count do
+        local row = rows[i]
+        local top = y - scroll
         row:ClearAllPoints()
-        row:SetPoint("TOPLEFT", PADDING, -y)
-        row:SetPoint("RIGHT", panel, "RIGHT", -PADDING, 0)
-        row:SetHeight(height)
-        row:Show()
-        y = y + height
+        row:SetPoint("TOPLEFT", content, "TOPLEFT", PADDING, -top)
+        row:SetPoint("RIGHT", content, "RIGHT", -PADDING, 0)
+        row:SetHeight(heights[i])
+        -- Rows wholly out of view are hidden so they can't catch clicks.
+        row:SetShown(top + heights[i] > 0 and top < visible)
+        y = y + heights[i]
     end
     for i = count + 1, #rows do
         rows[i].data, rows[i].header = nil, nil
         rows[i]:Hide()
     end
 
-    title:SetText(("Friends Online (%d)"):format(#list))
     emptyText:SetShown(count == 0)
-    if count == 0 then y = y + HEADER_HEIGHT end
-    panel:SetHeight(y + PADDING)
+    grip:SetShown(not db.locked)
+    inLayout = false
+end
+
+function Refresh()
+    if not db or not panel:IsShown() then return end
+    local list = CollectFriends()
+    entries = BuildDisplayList(list)
+    title:SetText(("Friends Online (%d)"):format(#list))
+    Layout()
+end
+
+panel:EnableMouseWheel(true)
+panel:SetScript("OnMouseWheel", function(_, delta)
+    if db.autoHeight then return end
+    scroll = scroll - delta * LINE_HEIGHT * 3
+    Layout() -- clamps scroll to the list
+end)
+
+panel:SetScript("OnSizeChanged", function() Layout() end)
+
+grip:SetScript("OnMouseDown", function(_, button)
+    if button ~= "LeftButton" or db.locked then return end
+    if db.autoHeight then
+        -- Height follows the list, so only the width can be dragged.
+        local h = panel:GetHeight()
+        SetResizeLimits(MIN_WIDTH, h, MAX_WIDTH, h)
+    else
+        SetResizeLimits(MIN_WIDTH, MIN_HEIGHT, MAX_WIDTH, MAX_HEIGHT)
+    end
+    panel:StartSizing("BOTTOMRIGHT")
+end)
+grip:SetScript("OnMouseUp", function()
+    panel:StopMovingOrSizing()
+    db.width = math.floor(panel:GetWidth() + 0.5)
+    if not db.autoHeight then db.height = math.floor(panel:GetHeight() + 0.5) end
+    SavePosition()
+    Layout()
+end)
+
+-- Size and opacity from saved settings.
+local function ApplySize()
+    panel:SetWidth(db.width or PANEL_WIDTH)
+    if not db.autoHeight then panel:SetHeight(db.height or defaults.height) end
+    panel:SetAlpha((db.opacity or 100) / 100)
+    Layout()
 end
 
 local function ApplyPosition()
@@ -767,8 +871,14 @@ local OPTIONS = {
       tooltip = "Show the Friends Forever panel. Same as typing /ff.",
       onChange = function(value) SetShown(value) end },
     { page = "Display", key = "locked", kind = "toggle", label = "Lock panel position",
-      tooltip = "Stop the panel from being dragged.",
-      onChange = function() end },
+      tooltip = "Stop the panel from being dragged or resized.",
+      onChange = function() Layout() end }, -- shows or hides the resize grip
+    { page = "Display", key = "autoHeight", kind = "toggle", label = "Fit height to friends list",
+      tooltip = "The panel grows and shrinks with the number of friends online. Turn this off to set the height yourself with the resize grip in the bottom-right corner; the list then scrolls with the mouse wheel.",
+      onChange = function() ApplySize() end },
+    { page = "Display", key = "opacity", kind = "slider", min = 20, max = 100, step = 5, label = "Opacity",
+      tooltip = "How see-through the whole panel is, in percent.",
+      onChange = function() ApplySize() end },
     { page = "Display", key = "headingField", kind = "choice", choices = NAME_FIELDS, label = "Name line",
       tooltip = "What to show on the first line of each friend. If a friend doesn't have it (character friends have no real name or BattleTag), another name is shown instead." },
     { page = "Display", key = "subField", kind = "choice", choices = SUB_FIELDS, label = "Second line",
@@ -809,14 +919,29 @@ local function RegisterOptions()
     local category = Settings.RegisterVerticalLayoutCategory("Friends Forever")
     local createDropdown = Settings.CreateDropdown or Settings.CreateDropDown
 
+    local VAR_TYPES = {
+        toggle = Settings.VarType.Boolean,
+        choice = Settings.VarType.String,
+        slider = Settings.VarType.Number,
+    }
     for _, opt in ipairs(OPTIONS) do
         local isToggle = opt.kind == "toggle"
-        if isToggle or (createDropdown and Settings.CreateControlTextContainer) then
+        local supported = isToggle
+            or (opt.kind == "choice" and createDropdown and Settings.CreateControlTextContainer)
+            or (opt.kind == "slider" and Settings.CreateSlider and Settings.CreateSliderOptions)
+        if supported then
             local setting = Settings.RegisterAddOnSetting(category, "FRIENDSFOREVER_" .. opt.key:upper(), opt.key,
-                db, isToggle and Settings.VarType.Boolean or Settings.VarType.String, opt.label, defaults[opt.key])
+                db, VAR_TYPES[opt.kind], opt.label, defaults[opt.key])
             setting:SetValueChangedCallback(function(_, value) OptionChanged(opt, value) end)
             if isToggle then
                 Settings.CreateCheckbox(category, setting, opt.tooltip)
+            elseif opt.kind == "slider" then
+                local options = Settings.CreateSliderOptions(opt.min, opt.max, opt.step)
+                if MinimalSliderWithSteppersMixin and MinimalSliderWithSteppersMixin.Label then
+                    options:SetLabelFormatter(MinimalSliderWithSteppersMixin.Label.Right,
+                        function(value) return ("%d%%"):format(value) end)
+                end
+                Settings.CreateSlider(category, setting, options, opt.tooltip)
             else
                 createDropdown(category, setting, function()
                     local container = Settings.CreateControlTextContainer()
@@ -852,6 +977,8 @@ local function BuildEUIPage(pageName, parent, yOffset)
             end
             if opt.kind == "toggle" then
                 _, h = W:Toggle(parent, opt.label, y, get, set, opt.tooltip)
+            elseif opt.kind == "slider" then
+                _, h = W:Slider(parent, opt.label, y, opt.min, opt.max, opt.step, get, set, opt.tooltip)
             else
                 local values, order = {}, {}
                 for _, choice in ipairs(opt.choices) do
@@ -882,6 +1009,7 @@ local function RegisterEUIPlugin()
                         db[opt.key] = defaults[opt.key]
                     end
                     SetShown(db.shown)
+                    ApplySize()
                     Refresh()
                     if EllesmereUI.RefreshPage then EllesmereUI:RefreshPage(true) end
                 end,
@@ -941,6 +1069,7 @@ events:SetScript("OnEvent", function(_, event, arg1)
         RegisterEUIPlugin()
         BuildClassLookup()
         ApplyPosition()
+        ApplySize()
         events:UnregisterEvent("ADDON_LOADED")
     elseif event == "PLAYER_ENTERING_WORLD" then
         if db then SetShown(db.shown) end
@@ -972,9 +1101,11 @@ SlashCmdList.FRIENDSFOREVER = function(msg)
         SetShown(false)
     elseif msg == "lock" then
         db.locked = true
+        Layout()
         print("|cff82c5ffFriends Forever|r: panel locked.")
     elseif msg == "unlock" then
         db.locked = false
+        Layout()
         print("|cff82c5ffFriends Forever|r: panel unlocked.")
     elseif msg == "bnet" then
         db.showBNet = not db.showBNet
@@ -992,7 +1123,9 @@ SlashCmdList.FRIENDSFOREVER = function(msg)
         OpenOptions()
     elseif msg == "reset" then
         db.point = { unpack(defaults.point) }
+        db.width, db.height = defaults.width, defaults.height
         ApplyPosition()
+        ApplySize()
         SetShown(true)
     else
         print("|cff82c5ffFriends Forever|r commands:")
