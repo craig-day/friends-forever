@@ -52,18 +52,13 @@ local SUB_FIELDS = {
     { "battletag", "BattleTag" },
     { "location",  "Location" },
     { "levelraceclass", "Level, race and class" },
+    { "level",     "Level" },
+    { "class",     "Class" },
     { "groups",    "Other FriendGroups groups" },
 }
 -- Same choices for the second line's additional info, where "none" just adds nothing.
 local SUB_EXTRA_FIELDS = { { "none", "Nothing" } }
-for i = 2, #SUB_FIELDS do
-    local choice = SUB_FIELDS[i]
-    SUB_EXTRA_FIELDS[#SUB_EXTRA_FIELDS + 1] = choice
-    if choice[1] == "levelraceclass" then -- the parts on their own, after the combined one
-        SUB_EXTRA_FIELDS[#SUB_EXTRA_FIELDS + 1] = { "level", "Level" }
-        SUB_EXTRA_FIELDS[#SUB_EXTRA_FIELDS + 1] = { "class", "Class" }
-    end
-end
+for i = 2, #SUB_FIELDS do SUB_EXTRA_FIELDS[#SUB_EXTRA_FIELDS + 1] = SUB_FIELDS[i] end
 local CLICK_ACTIONS = {
     { "inspect", "Inspect" },
     { "whisper", "Whisper" },
