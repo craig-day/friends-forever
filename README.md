@@ -7,7 +7,7 @@ A World of Warcraft addon that shows your online friends in a small panel you ca
 ## Features
 
 - **Online friends at a glance.** Lists your online character friends and Battle.net friends, with level, class colors and AFK/DND tags. The panel can grow and shrink to fit your friends list, or you can drag its corner to a fixed size and scroll. The background and the text each have their own opacity setting, and the panel remembers where you put it.
-- **FriendGroups support.** If you use the FriendGroups addon, friends are shown under the same groups, in the same order. Click a group heading to collapse it.
+- **FriendGroups support.** If you use the FriendGroups addon, friends are shown under the same groups, in the same order. Click a group heading to collapse it, or right-click it to hide that group. A friend in a hidden group still shows under their other groups.
 - **Two-line names.** Choose what each friend's two lines show: character name, real name, FriendGroups nickname or BattleTag on top, with up to two fallbacks for friends who don't have your first choice (for example real name, then nickname, then BattleTag). The character name is always the last fallback. The second line can also show their location, their level, race and class, or their other FriendGroups groups. The level number beside each name can be turned off.
 - **Filters.** Hide Battle.net friends who are only in the app, friends playing a different version of WoW than you, or friends who are AFK or DND.
 - **Configurable clicks.** Left-click inspects a friend by default. Right-click opens a menu to whisper, invite or inspect. Either click can be set to any of these.
@@ -46,9 +46,10 @@ Type `/flf` to show or hide the panel. Drag it by its title or any row to move i
 | `/flf lock` / `/flf unlock` | Stop or allow moving and resizing the panel |
 | `/flf bnet` | Show or hide Battle.net friends |
 | `/flf groups` | Turn FriendGroups grouping on or off |
+| `/flf unhide` | Show all hidden groups again (or `/flf unhide <group>` for one) |
 | `/flf reset` | Move the panel back to the middle of the screen at its original size |
 
-All settings are in **Game Menu → Options → AddOns → Friends List Forever**, and in the EllesmereUI options window if you use EllesmereUI.
+All settings are in **Game Menu → Options → AddOns → Friends List Forever**, and in the EllesmereUI options window if you use EllesmereUI. To bring back hidden groups, use **Show hidden groups** in the game's Options, untick them on the EllesmereUI Groups page, or type `/flf unhide`.
 
 **About inspecting:** WoW only lets addons inspect players who are nearby and in your group, or who you have targeted or focused. For anyone else, the panel tells you in chat why it can't inspect them.
 

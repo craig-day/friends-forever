@@ -463,15 +463,50 @@ local function CompareGroups(a, b)
     return a < b
 end
 
+-- Every group any friend is in, online or not, plus any hidden ones (so they can be
+-- unhidden even when nobody's in them now), in FriendGroups order. Used to list
+-- groups in the settings.
+local function AllGroups()
+    local seen, names = {}, {}
+    local function add(g)
+        if not seen[g] then seen[g] = true; names[#names + 1] = g end
+    end
+    local function addNote(note)
+        local groups = ParseGroups(note)
+        if #groups == 0 then add(FG_NO_GROUP) end
+        for _, g in ipairs(groups) do add(g) end
+    end
+    if C_FriendList and C_FriendList.GetNumFriends then
+        for i = 1, C_FriendList.GetNumFriends() do
+            local info = C_FriendList.GetFriendInfoByIndex(i)
+            if info then addNote(info.notes) end
+        end
+    end
+    if C_BattleNet and C_BattleNet.GetFriendAccountInfo and BNGetNumFriends then
+        local showFavorites = FriendGroups_SavedVars and FriendGroups_SavedVars.add_favorite_group
+        for i = 1, BNGetNumFriends() or 0 do
+            local acct = C_BattleNet.GetFriendAccountInfo(i)
+            if acct then
+                addNote(acct.note)
+                if showFavorites and acct.isFavorite then add(FG_FAVORITES) end
+            end
+        end
+    end
+    for g in pairs(db.hiddenGroups) do add(g) end
+    table.sort(names, CompareGroups)
+    return names
+end
+
 -- Turns the friend list into display entries: either plain friends, or
 -- group headers each followed by their (possibly collapsed) members.
 local function BuildDisplayList(list)
     local entries = {}
     if not UsingGroups() then
+        -- Flat list: hidden groups don't apply, so turning grouping off shows everyone.
         for _, d in ipairs(list) do
             entries[#entries + 1] = { friend = d }
         end
-        return entries
+        return entries, #list
     end
 
     local showFavorites = FriendGroups_SavedVars and FriendGroups_SavedVars.add_favorite_group
@@ -494,17 +529,23 @@ local function BuildDisplayList(list)
         end
     end
 
+    -- Hidden groups are left out entirely. A friend in several groups still shows
+    -- under the others; `shown` counts friends left in at least one group.
     table.sort(names, CompareGroups)
+    local seen, shown = {}, 0
     for _, g in ipairs(names) do
-        local collapsed = db.collapsed[g]
-        entries[#entries + 1] = { header = g, count = #members[g], collapsed = collapsed }
-        if not collapsed then
+        if not db.hiddenGroups[g] then
+            local collapsed = db.collapsed[g]
+            entries[#entries + 1] = { header = g, count = #members[g], collapsed = collapsed }
             for _, d in ipairs(members[g]) do
-                entries[#entries + 1] = { friend = d, indent = true, group = g }
+                if not seen[d] then seen[d], shown = true, shown + 1 end
+                if not collapsed then
+                    entries[#entries + 1] = { friend = d, indent = true, group = g }
+                end
             end
         end
     end
-    return entries
+    return entries, shown
 end
 
 ---------------------------------------------------------------------------
@@ -635,6 +676,7 @@ local function Row_OnEnter(self)
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
         GameTooltip:AddLine(self.header)
         GameTooltip:AddLine(self.collapsed and "Click to expand" or "Click to collapse", 0.5, 0.8, 1)
+        GameTooltip:AddLine("Right-click to hide the group", 0.5, 0.8, 1)
         GameTooltip:Show()
         return
     end
@@ -668,11 +710,65 @@ local function Row_OnEnter(self)
     GameTooltip:Show()
 end
 
+local function ToggleCollapsed(group)
+    db.collapsed[group] = not db.collapsed[group] or nil
+    Refresh()
+end
+
+local function HideGroup(group)
+    db.hiddenGroups[group] = true
+    Refresh()
+    Print(("Hid %s. Type /flf unhide to show hidden groups again."):format(group))
+end
+
+-- Unhides one group (matched ignoring case) or, with no name, all of them.
+-- Returns how many were unhidden.
+local function UnhideGroups(name)
+    local count = 0
+    for g in pairs(db.hiddenGroups) do
+        if not name or g:lower() == name:lower() then
+            db.hiddenGroups[g] = nil
+            count = count + 1
+        end
+    end
+    Refresh()
+    return count
+end
+
+-- Right-click menu on a group heading.
+local function OpenGroupMenu(owner, group)
+    local collapseText = db.collapsed[group] and "Expand" or "Collapse"
+    if MenuUtil and MenuUtil.CreateContextMenu then
+        MenuUtil.CreateContextMenu(owner, function(_, root)
+            root:CreateTitle(group)
+            root:CreateButton(collapseText, function() ToggleCollapsed(group) end)
+            root:CreateButton("Hide group", function() HideGroup(group) end)
+        end)
+    elseif UIDropDownMenu_Initialize then
+        menuFrame = menuFrame or CreateFrame("Frame", "FriendsListForeverMenu", UIParent, "UIDropDownMenuTemplate")
+        UIDropDownMenu_Initialize(menuFrame, function()
+            local function add(text, func, isTitle)
+                local info = UIDropDownMenu_CreateInfo()
+                info.text, info.func, info.notCheckable, info.isTitle = text, func, true, isTitle
+                UIDropDownMenu_AddButton(info)
+            end
+            add(group, nil, true)
+            add(collapseText, function() ToggleCollapsed(group) end)
+            add("Hide group", function() HideGroup(group) end)
+        end, "MENU")
+        ToggleDropDownMenu(1, nil, menuFrame, "cursor", 0, 0)
+    end
+end
+
 local function Row_OnClick(self, button)
     if self.header then
-        db.collapsed[self.header] = not db.collapsed[self.header] or nil
-        Refresh()
-        if self:IsMouseOver() then Row_OnEnter(self) end
+        GameTooltip:Hide()
+        if button == "RightButton" then
+            OpenGroupMenu(self, self.header)
+        else
+            ToggleCollapsed(self.header)
+            if self:IsMouseOver() then Row_OnEnter(self) end
+        end
         return
     end
     local d = self.data
@@ -845,8 +941,9 @@ end
 function Refresh()
     if not db or not panel:IsShown() then return end
     local list = CollectFriends()
-    entries = BuildDisplayList(list)
-    title:SetText(("Friends Online (%d)"):format(#list))
+    local shown
+    entries, shown = BuildDisplayList(list)
+    title:SetText(("Friends Online (%d)"):format(shown))
     Layout()
 end
 
@@ -960,8 +1057,13 @@ local OPTIONS = {
       tooltip = "What to show under each friend's name. \"Other FriendGroups groups\" lists the friend's other groups besides the one they're shown under." },
     { page = "Display", key = "showLevel", kind = "toggle", label = "Show level",
       tooltip = "Show each friend's level to the left of their name." },
-    { page = "Display", key = "useGroups", kind = "toggle", label = "Group by FriendGroups",
+
+    { page = "Groups", key = "useGroups", kind = "toggle", label = "Group by FriendGroups",
       tooltip = "Show friends under the groups you set up in the FriendGroups addon. Has no effect if FriendGroups isn't loaded." },
+    -- Not a stored value: a "Show hidden groups" button in the game's Options, and a
+    -- checkbox per group on the EllesmereUI page (groups change, so it's built on open).
+    { page = "Groups", key = "hiddenGroups", kind = "hiddenGroups", label = "Hidden groups",
+      tooltip = "Groups you've hidden from the panel by right-clicking their heading. A friend in a hidden group still shows under their other groups. Hidden groups don't apply when grouping is off." },
 
     { page = "Filters", key = "showBNet", kind = "toggle", label = "Show Battle.net friends",
       tooltip = "Include Battle.net friends as well as your in-game character friends." },
@@ -979,7 +1081,12 @@ local OPTIONS = {
     { page = "Clicks", key = "rightClick", kind = "choice", choices = CLICK_ACTIONS, label = "Right-click a friend",
       tooltip = "What happens when you right-click a friend. \"Open menu\" shows Whisper, Invite and Inspect." },
 }
-local OPTION_PAGES = { "Display", "Filters", "Clicks" }
+local OPTION_PAGES = { "Display", "Groups", "Filters", "Clicks" }
+
+local function ShowHiddenGroups()
+    local n = UnhideGroups()
+    Print(n == 0 and "No groups are hidden." or ("Showing %d hidden group%s again."):format(n, n == 1 and "" or "s"))
+end
 
 local function OptionChanged(opt, value)
     if opt.onChange then opt.onChange(value) else Refresh() end
@@ -991,7 +1098,7 @@ local function RegisterOptions()
     if not (Settings and Settings.RegisterVerticalLayoutCategory and Settings.RegisterAddOnSetting) then
         return -- older client without the Settings API; slash commands still work
     end
-    local category = Settings.RegisterVerticalLayoutCategory("Friends List Forever")
+    local category, layout = Settings.RegisterVerticalLayoutCategory("Friends List Forever")
     local createDropdown = Settings.CreateDropdown or Settings.CreateDropDown
 
     local VAR_TYPES = {
@@ -1000,6 +1107,12 @@ local function RegisterOptions()
         slider = Settings.VarType.Number,
     }
     for _, opt in ipairs(OPTIONS) do
+        if opt.kind == "hiddenGroups" and layout and CreateSettingsButtonInitializer then
+            -- The game's settings are fixed at load, before groups are known, so here
+            -- it's one button that unhides them all.
+            layout:AddInitializer(CreateSettingsButtonInitializer(opt.label, "Show hidden groups",
+                ShowHiddenGroups, opt.tooltip, true))
+        end
         local isToggle = opt.kind == "toggle"
         local supported = isToggle
             or (opt.kind == "choice" and createDropdown and Settings.CreateControlTextContainer)
@@ -1050,7 +1163,22 @@ local function BuildEUIPage(pageName, parent, yOffset)
                 db[opt.key] = value
                 OptionChanged(opt, value)
             end
-            if opt.kind == "toggle" then
+            if opt.kind == "hiddenGroups" then
+                -- One checkbox per group; ticked means hidden.
+                _, h = W:SectionHeader(parent, "HIDE GROUPS", y); y = y - h
+                h = 0
+                for _, g in ipairs(AllGroups()) do
+                    local gh
+                    _, gh = W:Toggle(parent, g, y,
+                        function() return db.hiddenGroups[g] == true end,
+                        function(value)
+                            db.hiddenGroups[g] = value or nil
+                            Refresh()
+                        end,
+                        opt.tooltip)
+                    y = y - gh
+                end
+            elseif opt.kind == "toggle" then
                 _, h = W:Toggle(parent, opt.label, y, get, set, opt.tooltip)
             elseif opt.kind == "slider" then
                 _, h = W:Slider(parent, opt.label, y, opt.min, opt.max, opt.step, get, set, opt.tooltip)
@@ -1081,7 +1209,11 @@ local function RegisterEUIPlugin()
                 buildPage   = BuildEUIPage,
                 onReset     = function()
                     for _, opt in ipairs(OPTIONS) do
-                        db[opt.key] = defaults[opt.key]
+                        if opt.kind == "hiddenGroups" then
+                            wipe(db.hiddenGroups)
+                        else
+                            db[opt.key] = defaults[opt.key]
+                        end
                     end
                     SetShown(db.shown)
                     ApplySize()
@@ -1143,6 +1275,7 @@ events:SetScript("OnEvent", function(_, event, arg1)
             if db[k] == nil then db[k] = v end
         end
         db.collapsed = db.collapsed or {}
+        db.hiddenGroups = db.hiddenGroups or {}
         RegisterOptions()
         RegisterEUIPlugin()
         BuildClassLookup()
@@ -1199,6 +1332,15 @@ SlashCmdList.FRIENDSLISTFOREVER = function(msg)
         Refresh()
     elseif msg == "options" or msg == "config" then
         OpenOptions()
+    elseif msg == "unhide" then
+        ShowHiddenGroups()
+    elseif msg:match("^unhide%s") then
+        local name = msg:match("^unhide%s+(.+)$")
+        if UnhideGroups(name) > 0 then
+            Print(("Showing %s again."):format(name))
+        else
+            Print(("No hidden group called %s."):format(name))
+        end
     elseif msg == "reset" then
         db.point = { unpack(defaults.point) }
         db.width, db.height = defaults.width, defaults.height
@@ -1209,6 +1351,7 @@ SlashCmdList.FRIENDSLISTFOREVER = function(msg)
         print("|cff82c5ffFriends List Forever|r commands:")
         print("  /flf - toggle the panel")
         print("  /flf options - open the settings panel")
+        print("  /flf unhide [group] - show hidden groups again (all, or one)")
         print("  /flf show | hide | lock | unlock | bnet | groups | reset")
     end
 end
