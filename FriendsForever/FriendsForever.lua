@@ -17,6 +17,7 @@ local defaults = {
     sameProjectOnly = false, -- hide friends playing a different WoW version/ruleset
     hideAFK = false,         -- hide friends who are AFK
     hideDND = false,         -- hide friends who are DND (busy)
+    showLevel = true,        -- level number to the left of each friend
     leftClick  = "inspect", -- what clicking a friend does (see CLICK_ACTIONS)
     rightClick = "menu",
     headingField = "character", -- top line of each friend row
@@ -38,6 +39,7 @@ local SUB_FIELDS = {
     { "nickname",  "Nickname (FriendGroups)" },
     { "battletag", "BattleTag" },
     { "location",  "Location" },
+    { "levelraceclass", "Level, race and class" },
     { "groups",    "Other FriendGroups groups" },
 }
 local CLICK_ACTIONS = {
@@ -176,6 +178,14 @@ local function PickGameAccount(index, acct)
     return best
 end
 
+-- Character friend info has no race, but the client often knows it from the GUID.
+-- Returns nil when it doesn't (e.g. a friend you haven't seen this session).
+local function RaceFromGUID(guid)
+    if not guid or not GetPlayerInfoByGUID then return nil end
+    local ok, _, _, race = pcall(GetPlayerInfoByGUID, guid)
+    return ok and race or nil
+end
+
 -- Text for one of the configurable fields; nil when this friend has no such value.
 -- `group` is the FriendGroups group the row is listed under (for "other groups").
 local function FieldText(d, field, group)
@@ -184,6 +194,15 @@ local function FieldText(d, field, group)
     if field == "nickname"  then return d.nickname end
     if field == "battletag" then return d.battleTag end
     if field == "location"  then return d.location end
+    if field == "levelraceclass" then
+        -- "Level 60 Night Elf Druid", leaving out whatever this friend doesn't have.
+        local parts = {}
+        if d.level and d.level > 0 then parts[#parts + 1] = "Level " .. d.level end
+        parts[#parts + 1] = NonEmpty(d.raceName)
+        parts[#parts + 1] = NonEmpty(d.className)
+        if #parts == 0 then return nil end
+        return table.concat(parts, " ")
+    end
     if field == "groups" then
         local others = {}
         for _, g in ipairs(d.groups) do
@@ -336,6 +355,7 @@ local function CollectFriends()
                     inviteTo  = info.name,
                     level     = info.level,
                     className = info.className,
+                    raceName  = RaceFromGUID(info.guid),
                     location  = NonEmpty(info.area),
                     afk       = info.afk,
                     dnd       = info.dnd,
@@ -379,6 +399,7 @@ local function CollectFriends()
                     entry.inviteTo  = full
                     entry.level     = game.characterLevel
                     entry.className = game.className
+                    entry.raceName  = game.raceName
                     entry.location  = NonEmpty(game.areaName) or NonEmpty(game.richPresence)
                 else
                     entry.location = NonEmpty(game.richPresence)
@@ -548,7 +569,7 @@ local function Row_OnEnter(self)
         GameTooltip:AddLine("Groups: " .. table.concat(d.groups, ", "), 1, 0.82, 0)
     end
     if d.level and d.level > 0 then
-        GameTooltip:AddLine(("Level %d %s"):format(d.level, d.className or ""), 1, 1, 1)
+        GameTooltip:AddLine(FieldText(d, "levelraceclass"), 1, 1, 1)
     end
     if d.location then
         GameTooltip:AddLine(d.location, 0.8, 0.8, 0.8)
@@ -626,6 +647,7 @@ local function SetupHeaderRow(row, e)
     row.data, row.header, row.collapsed = nil, e.header, e.collapsed
     row.level:ClearAllPoints()
     row.level:SetPoint("LEFT", 2, 0)
+    row.level:SetWidth(db.showLevel and 22 or 1) -- keep headings lined up with friends
     row.level:SetText("")
     row.name:SetText(("%s %s |cff999999(%d)|r"):format(e.collapsed and "+" or "-", e.header, e.count))
     if euiSkin and euiSkin.IsEnabled() then
@@ -646,7 +668,8 @@ local function SetupFriendRow(row, e)
 
     row.level:ClearAllPoints()
     row.level:SetPoint("TOPLEFT", e.indent and 10 or 2, -2)
-    row.level:SetText(d.level and d.level > 0 and d.level or "")
+    row.level:SetWidth(db.showLevel and 22 or 1)
+    row.level:SetText(db.showLevel and d.level and d.level > 0 and d.level or "")
 
     row.name:SetText(HeadingText(d) .. StatusTag(d.afk, d.dnd))
     if d.className then
@@ -750,6 +773,8 @@ local OPTIONS = {
       tooltip = "What to show on the first line of each friend. If a friend doesn't have it (character friends have no real name or BattleTag), another name is shown instead." },
     { page = "Display", key = "subField", kind = "choice", choices = SUB_FIELDS, label = "Second line",
       tooltip = "What to show under each friend's name. \"Other FriendGroups groups\" lists the friend's other groups besides the one they're shown under." },
+    { page = "Display", key = "showLevel", kind = "toggle", label = "Show level",
+      tooltip = "Show each friend's level to the left of their name." },
     { page = "Display", key = "useGroups", kind = "toggle", label = "Group by FriendGroups",
       tooltip = "Show friends under the groups you set up in the FriendGroups addon. Has no effect if FriendGroups isn't loaded." },
 
