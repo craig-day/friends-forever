@@ -56,7 +56,14 @@ local SUB_FIELDS = {
 }
 -- Same choices for the second line's additional info, where "none" just adds nothing.
 local SUB_EXTRA_FIELDS = { { "none", "Nothing" } }
-for i = 2, #SUB_FIELDS do SUB_EXTRA_FIELDS[#SUB_EXTRA_FIELDS + 1] = SUB_FIELDS[i] end
+for i = 2, #SUB_FIELDS do
+    local choice = SUB_FIELDS[i]
+    SUB_EXTRA_FIELDS[#SUB_EXTRA_FIELDS + 1] = choice
+    if choice[1] == "levelraceclass" then -- the parts on their own, after the combined one
+        SUB_EXTRA_FIELDS[#SUB_EXTRA_FIELDS + 1] = { "level", "Level" }
+        SUB_EXTRA_FIELDS[#SUB_EXTRA_FIELDS + 1] = { "class", "Class" }
+    end
+end
 local CLICK_ACTIONS = {
     { "inspect", "Inspect" },
     { "whisper", "Whisper" },
@@ -209,6 +216,10 @@ local function FieldText(d, field, group)
     if field == "nickname"  then return d.nickname end
     if field == "battletag" then return d.battleTag end
     if field == "location"  then return d.location end
+    if field == "level" then
+        return d.level and d.level > 0 and ("Level " .. d.level) or nil
+    end
+    if field == "class" then return NonEmpty(d.className) end
     if field == "levelraceclass" then
         -- "Level 60 Night Elf Druid", leaving out whatever this friend doesn't have.
         local parts = {}
