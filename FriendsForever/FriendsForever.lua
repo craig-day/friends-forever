@@ -16,6 +16,7 @@ local defaults = {
     inGameOnly = false,      -- hide Battle.net friends who aren't logged into WoW
     sameProjectOnly = false, -- hide friends playing a different WoW version/ruleset
     hideAFK = false,         -- hide friends who are AFK
+    hideDND = false,         -- hide friends who are DND (busy)
     leftClick  = "inspect", -- what clicking a friend does (see CLICK_ACTIONS)
     rightClick = "menu",
     headingField = "character", -- top line of each friend row
@@ -388,10 +389,12 @@ local function CollectFriends()
         end
     end
 
-    if db.hideAFK then
+    if db.hideAFK or db.hideDND then
         local kept = {}
         for _, d in ipairs(list) do
-            if not d.afk then kept[#kept + 1] = d end
+            if not (db.hideAFK and d.afk) and not (db.hideDND and d.dnd) then
+                kept[#kept + 1] = d
+            end
         end
         list = kept
     end
@@ -758,6 +761,8 @@ local OPTIONS = {
       tooltip = "Hide friends playing a different version or ruleset of WoW (for example Retail or Classic Era while you're on Forever). These are the friends you can't group with." },
     { page = "Filters", key = "hideAFK", kind = "toggle", label = "Hide AFK friends",
       tooltip = "Hide friends who are marked AFK, in game or in the Battle.net app." },
+    { page = "Filters", key = "hideDND", kind = "toggle", label = "Hide DND friends",
+      tooltip = "Hide friends who are marked DND (busy), in game or in the Battle.net app." },
 
     { page = "Clicks", key = "leftClick", kind = "choice", choices = CLICK_ACTIONS, label = "Left-click a friend",
       tooltip = "What happens when you left-click a friend. Inspect only works on players who are nearby and in your group, targeted or focused." },
