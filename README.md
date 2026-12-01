@@ -35,7 +35,7 @@ To update, delete the old `FriendsForever` folder and repeat these steps.
 
 ## Using it
 
-Type `/ff` to show or hide the panel. Drag it by its title or any row to move it, and drag the grip in its bottom-right corner to resize it. By default the height follows the list, so only the width can be dragged. In the settings, **Fit height to friends list** and **Fit width to longest line** control which sizes follow the list; any size that doesn't follow it is set by dragging, and a list taller than the panel scrolls with the mouse wheel.
+Type `/ff` to show or hide the panel. Drag it by its title or any row to move it. By default the panel fits the list in both directions, so there's nothing to drag and the grip is hidden. In the settings, **Fit height to friends list** and **Fit width to longest line** control which sizes follow the list; turn either off to set that size yourself with the grip in the panel's bottom-right corner, and a list taller than the panel scrolls with the mouse wheel.
 
 | Command | What it does |
 |---|---|
