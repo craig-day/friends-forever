@@ -1,6 +1,6 @@
-<img src="assets/logo.png" alt="Friends Forever logo" width="128" align="right">
+<img src="assets/logo.png" alt="Friends List Forever logo" width="128" align="right">
 
-# Friends Forever
+# Friends List Forever
 
 A World of Warcraft addon that shows your online friends in a small panel you can move anywhere on screen. It's built for WoW Forever and also loads on Retail and Classic Era.
 
@@ -15,11 +15,11 @@ A World of Warcraft addon that shows your online friends in a small panel you ca
 
 ## Installing
 
-Friends Forever isn't on CurseForge yet, so for now you install it by hand.
+The easiest way is the CurseForge app: search for Friends List Forever and install it. To install it by hand instead:
 
-1. Open the [latest release](https://github.com/craig-day/friends-forever/releases/latest) and download the `FriendsForever-<version>.zip` file under **Assets**. (Not "Source code": that's the project's files, not the packaged addon.)
-2. Open the ZIP. It contains one folder, **`FriendsForever`**.
-3. Copy the `FriendsForever` folder into your AddOns folder for the version of WoW you play:
+1. Open the [latest release](https://github.com/craig-day/friends-forever/releases/latest) and download the `FriendsListForever-<version>.zip` file under **Assets**. (Not "Source code": that's the project's files, not the packaged addon.)
+2. Open the ZIP. It contains one folder, **`FriendsListForever`**.
+3. Copy the `FriendsListForever` folder into your AddOns folder for the version of WoW you play:
 
    | Game version | AddOns folder |
    |---|---|
@@ -29,26 +29,26 @@ Friends Forever isn't on CurseForge yet, so for now you install it by hand.
 
    The `World of Warcraft` folder is wherever Battle.net installed the game, for example `C:\Program Files (x86)\World of Warcraft`. In the Battle.net app you can find it with the gear icon next to the Play button, then **Show in Explorer**.
 
-   When you're done, the addon's files should be at `...\Interface\AddOns\FriendsForever\FriendsForever.toc`. If you end up with `FriendsForever\FriendsForever\...`, WoW won't find it: move the inner `FriendsForever` folder up so it sits directly in `AddOns`.
+   When you're done, the addon's files should be at `...\Interface\AddOns\FriendsListForever\FriendsListForever.toc`. If you end up with `FriendsListForever\FriendsListForever\...`, WoW won't find it: move the inner `FriendsListForever` folder up so it sits directly in `AddOns`.
 
 4. Start WoW, or type `/reload` if you're already in game. If the addon list on the character screen says it's out of date, tick **Load out of date AddOns**.
 
-To update, delete the old `FriendsForever` folder and repeat these steps.
+To update, delete the old `FriendsListForever` folder and repeat these steps.
 
 ## Using it
 
-Type `/ff` to show or hide the panel. Drag it by its title or any row to move it. By default the panel fits the list in both directions, so there's nothing to drag and the grip is hidden. In the settings, **Fit height to friends list** and **Fit width to longest line** control which sizes follow the list; turn either off to set that size yourself with the grip in the panel's bottom-right corner, and a list taller than the panel scrolls with the mouse wheel.
+Type `/flf` to show or hide the panel. Drag it by its title or any row to move it. By default the panel fits the list in both directions, so there's nothing to drag and the grip is hidden. In the settings, **Fit height to friends list** and **Fit width to longest line** control which sizes follow the list; turn either off to set that size yourself with the grip in the panel's bottom-right corner, and a list taller than the panel scrolls with the mouse wheel.
 
 | Command | What it does |
 |---|---|
-| `/ff` | Show or hide the panel |
-| `/ff options` | Open the settings |
-| `/ff lock` / `/ff unlock` | Stop or allow moving and resizing the panel |
-| `/ff bnet` | Show or hide Battle.net friends |
-| `/ff groups` | Turn FriendGroups grouping on or off |
-| `/ff reset` | Move the panel back to the middle of the screen at its original size |
+| `/flf` | Show or hide the panel |
+| `/flf options` | Open the settings |
+| `/flf lock` / `/flf unlock` | Stop or allow moving and resizing the panel |
+| `/flf bnet` | Show or hide Battle.net friends |
+| `/flf groups` | Turn FriendGroups grouping on or off |
+| `/flf reset` | Move the panel back to the middle of the screen at its original size |
 
-All settings are in **Game Menu → Options → AddOns → Friends Forever**, and in the EllesmereUI options window if you use EllesmereUI.
+All settings are in **Game Menu → Options → AddOns → Friends List Forever**, and in the EllesmereUI options window if you use EllesmereUI.
 
 **About inspecting:** WoW only lets addons inspect players who are nearby and in your group, or who you have targeted or focused. For anyone else, the panel tells you in chat why it can't inspect them.
 
@@ -61,7 +61,7 @@ git tag -a v1.1.0 -m "v1.1.0"
 git push origin v1.1.0
 ```
 
-The CurseForge upload needs a `CF_API_KEY` repository secret holding a CurseForge API token. The project's ID is set in `FriendsForever.toc` as `## X-Curse-Project-ID`.
+The CurseForge upload needs a `CF_API_KEY` repository secret holding a CurseForge API token. The project's ID is set in `FriendsListForever.toc` as `## X-Curse-Project-ID`.
 
 ## Reporting problems
 

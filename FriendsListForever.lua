@@ -1,4 +1,4 @@
--- Friends Forever: a movable panel listing your online friends.
+-- Friends List Forever: a movable panel listing your online friends.
 local ADDON_NAME = ...
 
 local HEADER_HEIGHT = 16 -- FriendGroups group heading rows
@@ -237,7 +237,7 @@ local function SubText(d, group)
 end
 
 local function Print(msg)
-    print("|cff82c5ffFriends Forever|r: " .. msg)
+    print("|cff82c5ffFriends List Forever|r: " .. msg)
 end
 
 local function Invite(name)
@@ -309,7 +309,7 @@ local function OpenFriendMenu(owner, d)
             if not d.charName then inspect:SetEnabled(false) end
         end)
     elseif UIDropDownMenu_Initialize then
-        menuFrame = menuFrame or CreateFrame("Frame", "FriendsForeverMenu", UIParent, "UIDropDownMenuTemplate")
+        menuFrame = menuFrame or CreateFrame("Frame", "FriendsListForeverMenu", UIParent, "UIDropDownMenuTemplate")
         UIDropDownMenu_Initialize(menuFrame, function()
             local function add(text, func, disabled, isTitle)
                 local info = UIDropDownMenu_CreateInfo()
@@ -497,7 +497,7 @@ end
 -- UI
 ---------------------------------------------------------------------------
 
-local panel = CreateFrame("Frame", "FriendsForeverPanel", UIParent)
+local panel = CreateFrame("Frame", "FriendsListForeverPanel", UIParent)
 panel:SetSize(PANEL_WIDTH, TITLE_HEIGHT + PADDING * 2 + HEADER_HEIGHT)
 panel:SetFrameStrata("MEDIUM")
 panel:SetClampedToScreen(true)
@@ -896,14 +896,14 @@ if EllesmereUI and EllesmereUI.RegisterSkin then
 end
 
 ---------------------------------------------------------------------------
--- Options (Game Menu > Options > AddOns > Friends Forever)
+-- Options (Game Menu > Options > AddOns > Friends List Forever)
 ---------------------------------------------------------------------------
 
 -- One list of settings drives both the game's options page and the EllesmereUI
 -- plugin page, so they always offer the same things. `page` is the EllesmereUI tab.
 local OPTIONS = {
     { page = "Display", key = "shown", kind = "toggle", label = "Show panel",
-      tooltip = "Show the Friends Forever panel. Same as typing /ff.",
+      tooltip = "Show the Friends List Forever panel. Same as typing /flf.",
       onChange = function(value) SetShown(value) end },
     { page = "Display", key = "locked", kind = "toggle", label = "Lock panel position",
       tooltip = "Stop the panel from being dragged or resized.",
@@ -957,7 +957,7 @@ local function RegisterOptions()
     if not (Settings and Settings.RegisterVerticalLayoutCategory and Settings.RegisterAddOnSetting) then
         return -- older client without the Settings API; slash commands still work
     end
-    local category = Settings.RegisterVerticalLayoutCategory("Friends Forever")
+    local category = Settings.RegisterVerticalLayoutCategory("Friends List Forever")
     local createDropdown = Settings.CreateDropdown or Settings.CreateDropDown
 
     local VAR_TYPES = {
@@ -971,7 +971,7 @@ local function RegisterOptions()
             or (opt.kind == "choice" and createDropdown and Settings.CreateControlTextContainer)
             or (opt.kind == "slider" and Settings.CreateSlider and Settings.CreateSliderOptions)
         if supported then
-            local setting = Settings.RegisterAddOnSetting(category, "FRIENDSFOREVER_" .. opt.key:upper(), opt.key,
+            local setting = Settings.RegisterAddOnSetting(category, "FRIENDSLISTFOREVER_" .. opt.key:upper(), opt.key,
                 db, VAR_TYPES[opt.kind], opt.label, defaults[opt.key])
             setting:SetValueChangedCallback(function(_, value) OptionChanged(opt, value) end)
             if isToggle then
@@ -1000,7 +1000,7 @@ local function RegisterOptions()
 end
 
 ---------------------------------------------------------------------------
--- EllesmereUI plugin page (see EllesmereUI's PLUGINS_API.md): a "Friends Forever"
+-- EllesmereUI plugin page (see EllesmereUI's PLUGINS_API.md): a "Friends List Forever"
 -- section in the EllesmereUI options sidebar with the same settings.
 ---------------------------------------------------------------------------
 
@@ -1037,11 +1037,11 @@ end
 local function RegisterEUIPlugin()
     if not (EllesmereUI and EllesmereUI.RegisterPlugin) then return end
     EllesmereUI.RegisterPlugin(ADDON_NAME, {
-        label   = "Friends Forever",
+        label   = "Friends List Forever",
         modules = {
             {
                 key         = "General",
-                title       = "Friends Forever",
+                title       = "Friends List Forever",
                 description = "Your online friends in a movable panel.",
                 pages       = OPTION_PAGES,
                 buildPage   = BuildEUIPage,
@@ -1068,7 +1068,7 @@ local function OpenOptions()
     if settingsCategory and Settings.OpenToCategory then
         Settings.OpenToCategory(settingsCategory:GetID())
     else
-        print("|cff82c5ffFriends Forever|r: options panel isn't available on this client. Use /ff help.")
+        print("|cff82c5ffFriends List Forever|r: options panel isn't available on this client. Use /flf help.")
     end
 end
 
@@ -1100,8 +1100,8 @@ end
 events:SetScript("OnEvent", function(_, event, arg1)
     if event == "ADDON_LOADED" then
         if arg1 ~= ADDON_NAME then return end
-        FriendsForeverDB = FriendsForeverDB or {}
-        db = FriendsForeverDB
+        FriendsListForeverDB = FriendsListForeverDB or {}
+        db = FriendsListForeverDB
         if db.opacity then -- the single opacity setting became two
             db.bgOpacity, db.fgOpacity, db.opacity = db.opacity, db.opacity, nil
         end
@@ -1133,9 +1133,9 @@ end)
 -- Slash commands
 ---------------------------------------------------------------------------
 
-SLASH_FRIENDSFOREVER1 = "/ff"
-SLASH_FRIENDSFOREVER2 = "/friendsforever"
-SlashCmdList.FRIENDSFOREVER = function(msg)
+SLASH_FRIENDSLISTFOREVER1 = "/flf"
+SLASH_FRIENDSLISTFOREVER2 = "/friendslistforever"
+SlashCmdList.FRIENDSLISTFOREVER = function(msg)
     msg = (msg or ""):lower():match("^%s*(.-)%s*$")
     if msg == "" or msg == "toggle" then
         SetShown(not panel:IsShown())
@@ -1146,14 +1146,14 @@ SlashCmdList.FRIENDSFOREVER = function(msg)
     elseif msg == "lock" then
         db.locked = true
         Layout()
-        print("|cff82c5ffFriends Forever|r: panel locked.")
+        print("|cff82c5ffFriends List Forever|r: panel locked.")
     elseif msg == "unlock" then
         db.locked = false
         Layout()
-        print("|cff82c5ffFriends Forever|r: panel unlocked.")
+        print("|cff82c5ffFriends List Forever|r: panel unlocked.")
     elseif msg == "bnet" then
         db.showBNet = not db.showBNet
-        print("|cff82c5ffFriends Forever|r: Battle.net friends " .. (db.showBNet and "shown." or "hidden."))
+        print("|cff82c5ffFriends List Forever|r: Battle.net friends " .. (db.showBNet and "shown." or "hidden."))
         Refresh()
     elseif msg == "groups" then
         db.useGroups = not db.useGroups
@@ -1161,7 +1161,7 @@ SlashCmdList.FRIENDSFOREVER = function(msg)
         if db.useGroups and not IsFriendGroupsLoaded() then
             state = state .. " (FriendGroups is not loaded, so the list stays flat)"
         end
-        print("|cff82c5ffFriends Forever|r: FriendGroups grouping " .. state .. ".")
+        print("|cff82c5ffFriends List Forever|r: FriendGroups grouping " .. state .. ".")
         Refresh()
     elseif msg == "options" or msg == "config" then
         OpenOptions()
@@ -1172,9 +1172,9 @@ SlashCmdList.FRIENDSFOREVER = function(msg)
         ApplySize()
         SetShown(true)
     else
-        print("|cff82c5ffFriends Forever|r commands:")
-        print("  /ff - toggle the panel")
-        print("  /ff options - open the settings panel")
-        print("  /ff show | hide | lock | unlock | bnet | groups | reset")
+        print("|cff82c5ffFriends List Forever|r commands:")
+        print("  /flf - toggle the panel")
+        print("  /flf options - open the settings panel")
+        print("  /flf show | hide | lock | unlock | bnet | groups | reset")
     end
 end
