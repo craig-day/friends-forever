@@ -1,0 +1,29 @@
+# Builds the addon zip and publishes it to CurseForge and GitHub Releases
+# whenever a version tag is pushed, e.g.:
+#   git tag -a v1.1.0 -m "v1.1.0"
+#   git push origin v1.1.0
+# Uses the BigWigs packager: https://github.com/BigWigsMods/packager
+name: Package and release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write # create the GitHub Release
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      CF_API_KEY: ${{ secrets.CF_API_KEY }}       # CurseForge API token (repo secret)
+      GITHUB_OAUTH: ${{ secrets.GITHUB_TOKEN }}   # provided by GitHub automatically
+    steps:
+      - name: Clone project
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # full history, for the changelog since the previous tag
+
+      - name: Package and release
+        uses: BigWigsMods/packager@v2

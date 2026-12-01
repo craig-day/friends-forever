@@ -1,0 +1,7 @@
+package-as: FriendsForever
+
+# Repo files that aren't part of the addon.
+ignore:
+  - README.md
+  - LICENSE
+  - assets

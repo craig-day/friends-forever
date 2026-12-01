@@ -17,8 +17,8 @@ A World of Warcraft addon that shows your online friends in a small panel you ca
 
 Friends Forever isn't on CurseForge yet, so for now you install it by hand.
 
-1. On this page, click the green **Code** button, then **Download ZIP**.
-2. Open the downloaded `friends-forever-main.zip`. Inside the `friends-forever-main` folder is a folder called **`FriendsForever`**.
+1. Open the [latest release](https://github.com/craig-day/friends-forever/releases/latest) and download the `FriendsForever-<version>.zip` file under **Assets**. (Not "Source code": that's the project's files, not the packaged addon.)
+2. Open the ZIP. It contains one folder, **`FriendsForever`**.
 3. Copy the `FriendsForever` folder into your AddOns folder for the version of WoW you play:
 
    | Game version | AddOns folder |
@@ -29,7 +29,7 @@ Friends Forever isn't on CurseForge yet, so for now you install it by hand.
 
    The `World of Warcraft` folder is wherever Battle.net installed the game, for example `C:\Program Files (x86)\World of Warcraft`. In the Battle.net app you can find it with the gear icon next to the Play button, then **Show in Explorer**.
 
-   When you're done, the addon's files should be at `...\Interface\AddOns\FriendsForever\FriendsForever.toc`. If you end up with `FriendsForever\FriendsForever\...` or `friends-forever-main\FriendsForever\...`, WoW won't find it: move the inner `FriendsForever` folder up so it sits directly in `AddOns`.
+   When you're done, the addon's files should be at `...\Interface\AddOns\FriendsForever\FriendsForever.toc`. If you end up with `FriendsForever\FriendsForever\...`, WoW won't find it: move the inner `FriendsForever` folder up so it sits directly in `AddOns`.
 
 4. Start WoW, or type `/reload` if you're already in game. If the addon list on the character screen says it's out of date, tick **Load out of date AddOns**.
 
@@ -51,6 +51,17 @@ Type `/ff` to show or hide the panel. Drag it by its title or any row to move it
 All settings are in **Game Menu → Options → AddOns → Friends Forever**, and in the EllesmereUI options window if you use EllesmereUI.
 
 **About inspecting:** WoW only lets addons inspect players who are nearby and in your group, or who you have targeted or focused. For anyone else, the panel tells you in chat why it can't inspect them.
+
+## Releasing (for maintainers)
+
+Pushing a version tag builds the addon ZIP and publishes it to CurseForge and to GitHub Releases, using the [BigWigs packager](https://github.com/BigWigsMods/packager). The changelog is made from the commits since the previous tag.
+
+```
+git tag -a v1.1.0 -m "v1.1.0"
+git push origin v1.1.0
+```
+
+The CurseForge upload needs a `CF_API_KEY` repository secret holding a CurseForge API token, and the project's ID in `FriendsForever.toc` as `## X-Curse-Project-ID`.
 
 ## Reporting problems
 
