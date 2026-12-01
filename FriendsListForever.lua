@@ -7,6 +7,8 @@ local PANEL_WIDTH  = 240
 local TITLE_HEIGHT = 22
 local PADDING      = 6
 local MAX_ROWS     = 40
+local ICON_SIZE    = 12 -- game, ruleset, faction and class icons on the name line
+local ICON_GAP     = 1
 
 local defaults = {
     shown  = true,
@@ -18,6 +20,10 @@ local defaults = {
     hideAFK = false,         -- hide friends who are AFK
     hideDND = false,         -- hide friends who are DND (busy)
     showLevel = false,       -- level number to the left of each friend
+    showGameIcon = false,    -- icons at the right end of the name line
+    showRulesetIcon = false,
+    showFactionIcon = false,
+    showClassIcon = false,
     width = PANEL_WIDTH,     -- set by dragging the resize grip
     height = 300,            -- used only when autoHeight is off
     autoHeight = true,       -- grow and shrink with the list instead of a fixed height
@@ -194,6 +200,103 @@ local function PickGameAccount(index, acct)
         end
     end
     return best
+end
+
+---------------------------------------------------------------------------
+-- Game, ruleset and faction, for the icons at the end of the name line
+---------------------------------------------------------------------------
+
+local FOREVER_PROJECT = WOW_PROJECT_CAMELOT or 18
+local TEXTURE_PATH = "Interface\\AddOns\\" .. ADDON_NAME .. "\\Textures\\"
+
+-- On Retail, some Battle.net fields can be "secret values" that addons mustn't read.
+-- Treat those as missing.
+local function Plain(v)
+    if v ~= nil and issecretvalue and issecretvalue(v) then return nil end
+    return v
+end
+
+local RULESET_CODES = { PVE = "NORMAL", NORMAL = "NORMAL", PVP = "PVP", RP = "RP", RPPVP = "RPPVP", RPVP = "RPPVP" }
+local RULESET_LABELS = { NORMAL = "Normal", PVP = "PvP", RP = "RP", RPPVP = "RP-PvP" }
+local RULESET_ICONS = { PVP = "PvP", RP = "RP", RPPVP = "RPPvP" } -- Normal has no icon
+
+local function Flatten(s)
+    return (s:gsub("[%s%p]", "")):upper()
+end
+
+-- WoW Forever has no realms you pick. Each region's ruleset runs on hidden servers
+-- named like "CAMWOW US1 Realm 3 PVP", so the ruleset is the last word. Returns a
+-- ruleset code ("PVP"), or nil when this isn't a Forever server name.
+local function RulesetFromRealm(realm)
+    realm = Plain(realm)
+    if type(realm) ~= "string" or realm == "" then return nil end
+    local word = Flatten(realm):match("^CAMWOW%a%a%d*REALM%d+(%a+)$")
+    return word and RULESET_CODES[word]
+end
+
+-- A Forever friend's Battle.net status reads "Forever - <ruleset> - <zone>".
+local function RulesetFromPresence(presence)
+    presence = Plain(presence)
+    if type(presence) ~= "string" then return nil end
+    local word = presence:match("^.-%s%-%s(.-)%s%-%s") or presence:match("^.-%s%-%s(.+)$")
+    return word and RULESET_CODES[Flatten(word)]
+end
+
+local function IsForeverGame(game)
+    if Plain(game.subIcon) == "WoWF" then return true end -- Blizzard's own marker
+    if Plain(game.clientProgram) ~= BNET_CLIENT_WOW then return false end
+    local pid = Plain(game.wowProjectID)
+    if type(pid) == "number" and pid > 0 then return pid == FOREVER_PROJECT end
+    return RulesetFromRealm(game.realmName) ~= nil
+end
+
+local WOW_LABELS = {
+    [WOW_PROJECT_MAINLINE or 1] = "World of Warcraft",
+    [WOW_PROJECT_CLASSIC or 2] = "WoW Classic Era",
+    [FOREVER_PROJECT] = "WoW Forever",
+}
+
+-- Our own game and ruleset, for character friends (who are always on our server).
+local ownGame, ownRuleset
+local function OwnGameInfo()
+    if not ownGame then
+        local forever = WOW_PROJECT_ID == FOREVER_PROJECT
+        ownGame = {
+            client = BNET_CLIENT_WOW,
+            forever = forever,
+            label = WOW_LABELS[WOW_PROJECT_ID] or "World of Warcraft",
+        }
+        if forever then
+            local realm = GetRealmName and GetRealmName()
+            ownRuleset = RulesetFromRealm(realm)
+                or (type(realm) == "string" and RULESET_CODES[Flatten(realm)])
+        end
+    end
+    return ownGame, ownRuleset
+end
+
+-- Game, ruleset and faction of a Battle.net friend's game account.
+local function BNetGameInfo(game)
+    local client = Plain(game.clientProgram)
+    if not client then return nil end
+    local info = { client = client, subIcon = Plain(game.subIcon) }
+    local ruleset
+    if IsForeverGame(game) then
+        info.forever, info.label = true, "WoW Forever"
+        ruleset = RulesetFromRealm(game.realmName) or RulesetFromPresence(game.richPresence)
+    elseif client == BNET_CLIENT_WOW then
+        info.label = WOW_LABELS[Plain(game.wowProjectID)] or "World of Warcraft"
+    else
+        info.label = CLIENT_LABELS[client] or client
+    end
+    local faction = Plain(game.factionName)
+    if faction ~= "Horde" and faction ~= "Alliance" then faction = nil end
+    return info, ruleset, faction
+end
+
+local function PlayerFaction()
+    local faction = UnitFactionGroup and UnitFactionGroup("player")
+    return (faction == "Horde" or faction == "Alliance") and faction or nil
 end
 
 -- Character friend info has no race, but the client often knows it from the GUID.
@@ -390,7 +493,11 @@ local function CollectFriends()
         for i = 1, C_FriendList.GetNumFriends() do
             local info = C_FriendList.GetFriendInfoByIndex(i)
             if info and info.connected then
+                local game, ruleset = OwnGameInfo()
                 list[#list + 1] = {
+                    game      = game,
+                    ruleset   = ruleset,
+                    faction   = PlayerFaction(), -- character friends are on your side
                     charName  = info.name,
                     nickname  = ParseNickname(info.notes),
                     whisperTo = info.name,
@@ -430,6 +537,7 @@ local function CollectFriends()
                     groups    = ParseGroups(acct.note),
                     favorite  = acct.isFavorite,
                 }
+                entry.game, entry.ruleset, entry.faction = BNetGameInfo(game)
                 if inWoW and NonEmpty(charName) then
                     local full = charName
                     if not IsSameProject(game) then
@@ -719,6 +827,14 @@ local function Row_OnEnter(self)
     if d.location then
         GameTooltip:AddLine(d.location, 0.8, 0.8, 0.8)
     end
+    -- With any name-line icons on, spell out what they stand for.
+    if db.showGameIcon or db.showRulesetIcon or db.showFactionIcon then
+        local parts = {}
+        if d.game then parts[#parts + 1] = d.game.label end
+        if d.ruleset then parts[#parts + 1] = RULESET_LABELS[d.ruleset] end
+        if d.faction then parts[#parts + 1] = d.faction end
+        if #parts > 0 then GameTooltip:AddLine(table.concat(parts, ", "), 0.8, 0.8, 0.8) end
+    end
     local left, right = ActionLabel(db.leftClick), ActionLabel(db.rightClick)
     if db.leftClick ~= "none" or db.rightClick ~= "none" then
         GameTooltip:AddLine(" ")
@@ -799,6 +915,69 @@ local function Row_OnClick(self, button)
     RunClickAction(button == "RightButton" and db.rightClick or db.leftClick, self, d)
 end
 
+-- Each icon setter puts this friend's icon in `tex` and returns true, or returns
+-- false when the friend has nothing to show there.
+local function SetGameIcon(tex, d)
+    local g = d.game
+    if not g then return false end
+    tex:SetTexCoord(0, 1, 0, 1)
+    if g.forever then
+        -- Blizzard's own Forever icon is blank on Forever, so we ship one.
+        tex:SetTexture(TEXTURE_PATH .. "Forever")
+        return true
+    end
+    if C_Texture and C_Texture.SetTitleIconTexture and Enum and Enum.TitleIconVersion then
+        if pcall(C_Texture.SetTitleIconTexture, tex, g.client, Enum.TitleIconVersion.Medium, g.subIcon) then
+            return true
+        end
+    end
+    local path = BNet_GetClientTexture and BNet_GetClientTexture(g.client)
+    if path then
+        tex:SetTexture(path)
+        return true
+    end
+    return false
+end
+
+local function SetRulesetIcon(tex, d)
+    local name = d.ruleset and RULESET_ICONS[d.ruleset]
+    if not name then return false end
+    tex:SetTexCoord(0, 1, 0, 1)
+    tex:SetTexture(TEXTURE_PATH .. name)
+    return true
+end
+
+local function SetFactionIcon(tex, d)
+    if not d.faction then return false end
+    tex:SetTexCoord(0, 1, 0, 1)
+    tex:SetTexture("Interface\\FriendsFrame\\PlusManz-" .. d.faction)
+    return true
+end
+
+local function SetClassIcon(tex, d)
+    local token = d.className and classTokenByName[d.className]
+    if not token then return false end
+    local atlas = GetClassAtlas and GetClassAtlas(token)
+    if atlas and C_Texture and C_Texture.GetAtlasInfo and C_Texture.GetAtlasInfo(atlas) then
+        tex:SetAtlas(atlas)
+        return true
+    end
+    -- Classic-style clients: one texture with every class in a grid.
+    local coords = CLASS_ICON_TCOORDS and CLASS_ICON_TCOORDS[token]
+    if not coords then return false end
+    tex:SetTexture("Interface\\TargetingFrame\\UI-Classes-Circles")
+    tex:SetTexCoord(unpack(coords))
+    return true
+end
+
+-- Icons on the name line, left to right, with the setting that turns each on.
+local ICON_KINDS = {
+    { "showGameIcon",    SetGameIcon },
+    { "showRulesetIcon", SetRulesetIcon },
+    { "showFactionIcon", SetFactionIcon },
+    { "showClassIcon",   SetClassIcon },
+}
+
 local function GetRow(i)
     local row = rows[i]
     if row then return row end
@@ -828,6 +1007,15 @@ local function GetRow(i)
     row.sub:SetJustifyH("LEFT")
     row.sub:SetWordWrap(false)
 
+    row.icons = {}
+    for k = 1, #ICON_KINDS do
+        local tex = row:CreateTexture(nil, "ARTWORK")
+        tex:SetSize(ICON_SIZE, ICON_SIZE)
+        tex:Hide()
+        row.icons[k] = tex
+    end
+    row.iconWidth = 0
+
     row:SetScript("OnEnter", Row_OnEnter)
     row:SetScript("OnLeave", GameTooltip_Hide)
     row:SetScript("OnClick", Row_OnClick)
@@ -841,6 +1029,39 @@ local function GetRow(i)
     return row
 end
 
+-- Shows the friend's icons right-aligned on the name line (none for `d == nil`) and
+-- stops the name short of them.
+local function SetupIcons(row, d)
+    local shown = {}
+    for k, kind in ipairs(ICON_KINDS) do
+        local tex = row.icons[k]
+        tex:ClearAllPoints()
+        if d and db[kind[1]] and kind[2](tex, d) then
+            shown[#shown + 1] = tex
+        else
+            tex:Hide()
+        end
+    end
+    for k = #shown, 1, -1 do
+        local tex = shown[k]
+        if k == #shown then
+            tex:SetPoint("RIGHT", row, "TOPRIGHT", -2, -(2 + LINE_HEIGHT / 2)) -- middle of the name line
+        else
+            tex:SetPoint("RIGHT", shown[k + 1], "LEFT", -ICON_GAP, 0)
+        end
+        tex:Show()
+    end
+    row.name:ClearAllPoints()
+    row.name:SetPoint("LEFT", row.level, "RIGHT", 6, 0)
+    if shown[1] then
+        row.name:SetPoint("RIGHT", shown[1], "LEFT", -2, 0)
+        row.iconWidth = #shown * (ICON_SIZE + ICON_GAP) - ICON_GAP + 2
+    else
+        row.name:SetPoint("RIGHT", -2, 0)
+        row.iconWidth = 0
+    end
+end
+
 -- Each Setup function fills a row and returns its height.
 local function SetupHeaderRow(row, e)
     row.data, row.header, row.collapsed = nil, e.header, e.collapsed
@@ -848,6 +1069,7 @@ local function SetupHeaderRow(row, e)
     row.level:SetPoint("LEFT", 2, 0)
     row.level:SetWidth(db.showLevel and 22 or 1) -- keep headings lined up with friends
     row.level:SetText("")
+    SetupIcons(row, nil)
     row.name:SetText(("%s %s |cff999999(%d)|r"):format(e.collapsed and "+" or "-", e.header, e.count))
     if euiSkin and euiSkin.IsEnabled() then
         row.name:SetTextColor(euiSkin.GetAccentColor()) -- EllesmereUI accent instead of gold
@@ -869,6 +1091,7 @@ local function SetupFriendRow(row, e)
     row.level:SetPoint("TOPLEFT", e.indent and 10 or 2, -2)
     row.level:SetWidth(db.showLevel and 22 or 1)
     row.level:SetText(db.showLevel and d.level and d.level > 0 and d.level or "")
+    SetupIcons(row, d)
 
     row.name:SetText(HeadingText(d) .. StatusTag(d.afk, d.dnd))
     if d.className then
@@ -917,7 +1140,7 @@ function Layout()
         for i = 1, count do
             local e, row = entries[i], rows[i]
             local left = (e.indent and 10 or 2) + levelW + 6
-            local text = TextWidth(row.name)
+            local text = TextWidth(row.name) + row.iconWidth
             if row.sub:IsShown() then text = math.max(text, TextWidth(row.sub)) end
             widest = math.max(widest, left + text + 2)
         end
@@ -1081,6 +1304,14 @@ local OPTIONS = {
       tooltip = "Added after the second line, as \"<second line> - <additional info>\". Shown on its own if the friend has nothing for the second line." },
     { page = "Display", key = "showLevel", kind = "toggle", label = "Show level",
       tooltip = "Show each friend's level to the left of their name." },
+    { page = "Display", key = "showGameIcon", kind = "toggle", label = "Show game icon",
+      tooltip = "Show which game each friend is playing (WoW Forever, Retail, Classic, the Battle.net app or another Blizzard game) as an icon at the end of their name." },
+    { page = "Display", key = "showRulesetIcon", kind = "toggle", label = "Show ruleset icon",
+      tooltip = "Show a WoW Forever friend's ruleset as an icon at the end of their name: swords for PvP, a scroll for RP, both for RP-PvP. Normal shows no icon." },
+    { page = "Display", key = "showFactionIcon", kind = "toggle", label = "Show faction icon",
+      tooltip = "Show each friend's faction, Horde or Alliance, as an icon at the end of their name. Character friends are always on your own faction." },
+    { page = "Display", key = "showClassIcon", kind = "toggle", label = "Show class icon",
+      tooltip = "Show each friend's class as an icon at the end of their name." },
 
     { page = "Groups", key = "useGroups", kind = "toggle", label = "Group by FriendGroups",
       tooltip = "Show friends under the groups you set up in the FriendGroups addon. Has no effect if FriendGroups isn't loaded." },

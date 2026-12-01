@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <!-- PvP ruleset: crossed swords on red. -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#a3282a"/>
+      <stop offset="1" stop-color="#4a0c0e"/>
+    </linearGradient>
+    <g id="sword">
+      <path d="M32 6 L36 12 L36 40 L28 40 L28 12 Z" fill="#e8edf3" stroke="#1a0606" stroke-width="2" stroke-linejoin="round"/>
+      <rect x="22" y="39" width="20" height="5" rx="2" fill="#ffd76a" stroke="#1a0606" stroke-width="2"/>
+      <rect x="29.5" y="44" width="5" height="9" fill="#7a4a24" stroke="#1a0606" stroke-width="2"/>
+      <circle cx="32" cy="55.5" r="3.5" fill="#ffd76a" stroke="#1a0606" stroke-width="2"/>
+    </g>
+  </defs>
+  <circle cx="32" cy="32" r="30" fill="url(#bg)" stroke="#1a0606" stroke-width="3"/>
+  <use href="#sword" transform="rotate(-45 32 32)"/>
+  <use href="#sword" transform="rotate(45 32 32)"/>
+</svg>

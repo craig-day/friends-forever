@@ -45,6 +45,7 @@ New-Item -ItemType Directory -Force $dest | Out-Null
 $utf8 = New-Object System.Text.UTF8Encoding($false)
 [IO.File]::WriteAllText((Join-Path $dest "$name.toc"), $toc, $utf8)
 [IO.File]::WriteAllText((Join-Path $dest "$name.lua"), $lua, $utf8)
+Copy-Item -Recurse -Force (Join-Path $repo "Textures") $dest
 
 Write-Host "Installed $name to $dest"
 Write-Host "In game: /reload, then /flfl. Disable the official Friends List Forever while testing."
