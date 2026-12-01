@@ -17,7 +17,7 @@ A World of Warcraft addon that shows your online friends in a small panel you ca
 
 The easiest way is the CurseForge app: search for Friends List Forever and install it. To install it by hand instead:
 
-1. Open the [latest release](https://github.com/craig-day/friends-forever/releases/latest) and download the `FriendsListForever-<version>.zip` file under **Assets**. (Not "Source code": that's the project's files, not the packaged addon.)
+1. Open the [latest release](https://github.com/craig-day/friends-list-forever/releases/latest) and download the `FriendsListForever-<version>.zip` file under **Assets**. (Not "Source code": that's the project's files, not the packaged addon.)
 2. Open the ZIP. It contains one folder, **`FriendsListForever`**.
 3. Copy the `FriendsListForever` folder into your AddOns folder for the version of WoW you play:
 
