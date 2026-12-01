@@ -217,10 +217,10 @@ local function FieldText(d, field, group)
     end
     if field == "class" then return NonEmpty(d.className) end
     if field == "levelraceclass" or field == "levelclass" then
-        -- "Level 60 Night Elf Druid" (or "Level 60 Druid"), leaving out whatever this
-        -- friend doesn't have.
+        -- "60 Night Elf Druid" (or "60 Druid"), leaving out whatever this friend
+        -- doesn't have.
         local parts = {}
-        if d.level and d.level > 0 then parts[#parts + 1] = "Level " .. d.level end
+        if d.level and d.level > 0 then parts[#parts + 1] = tostring(d.level) end
         if field == "levelraceclass" then parts[#parts + 1] = NonEmpty(d.raceName) end
         parts[#parts + 1] = NonEmpty(d.className)
         if #parts == 0 then return nil end
@@ -714,7 +714,7 @@ local function Row_OnEnter(self)
         GameTooltip:AddLine("Groups: " .. table.concat(d.groups, ", "), 1, 0.82, 0)
     end
     if d.level and d.level > 0 then
-        GameTooltip:AddLine(FieldText(d, "levelraceclass"), 1, 1, 1)
+        GameTooltip:AddLine("Level " .. FieldText(d, "levelraceclass"), 1, 1, 1)
     end
     if d.location then
         GameTooltip:AddLine(d.location, 0.8, 0.8, 0.8)
