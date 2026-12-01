@@ -550,6 +550,22 @@ closeBtn:SetScript("OnClick", function()
     panel:Hide()
 end)
 
+local OpenOptions -- defined with the options below
+
+-- Gear button beside the close button: opens the settings.
+local settingsBtn = CreateFrame("Button", nil, fg)
+settingsBtn:SetSize(14, 14)
+settingsBtn:SetPoint("RIGHT", closeBtn, "LEFT", -3, 0)
+settingsBtn:SetNormalTexture("Interface\\Buttons\\UI-OptionsButton")
+settingsBtn:SetHighlightTexture("Interface\\Buttons\\UI-OptionsButton", "ADD")
+settingsBtn:SetScript("OnClick", function() OpenOptions() end)
+settingsBtn:SetScript("OnEnter", function(self)
+    GameTooltip:SetOwner(self, "ANCHOR_TOP")
+    GameTooltip:SetText("Settings")
+    GameTooltip:Show()
+end)
+settingsBtn:SetScript("OnLeave", GameTooltip_Hide)
+
 local emptyText = fg:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
 emptyText:SetPoint("TOPLEFT", PADDING + 2, -(TITLE_HEIGHT + PADDING))
 emptyText:SetText("No friends online")
@@ -765,7 +781,7 @@ function Layout()
         -- Widest of the title (plus close button) and every row's text, counting
         -- where that text starts: row padding, indent and the level column.
         local levelW = db.showLevel and 22 or 1
-        local widest = TextWidth(title) + 2 + 25 -- room for the close button
+        local widest = TextWidth(title) + 2 + 42 -- room for the gear and close buttons
         for i = 1, count do
             local e, row = entries[i], rows[i]
             local left = (e.indent and 10 or 2) + levelW + 6
@@ -1059,7 +1075,7 @@ local function RegisterEUIPlugin()
     })
 end
 
-local function OpenOptions()
+function OpenOptions()
     -- Prefer EllesmereUI's panel when it's installed; it refuses to open in combat.
     if EllesmereUI and EllesmereUI.IsPluginRegistered and EllesmereUI.IsPluginRegistered(ADDON_NAME)
         and EllesmereUI.OpenPlugin(ADDON_NAME) then
