@@ -543,8 +543,8 @@ title:SetPoint("TOPLEFT", PADDING + 2, -PADDING)
 title:SetText("Friends Online")
 
 local closeBtn = CreateFrame("Button", nil, fg, "UIPanelCloseButton")
-closeBtn:SetSize(14, 14)
-closeBtn:SetPoint("TOPRIGHT", -4, -4)
+closeBtn:SetSize(16, 16)
+closeBtn:SetPoint("TOPRIGHT", -5, -5)
 closeBtn:SetScript("OnClick", function()
     db.shown = false
     panel:Hide()
@@ -765,7 +765,7 @@ function Layout()
         -- Widest of the title (plus close button) and every row's text, counting
         -- where that text starts: row padding, indent and the level column.
         local levelW = db.showLevel and 22 or 1
-        local widest = TextWidth(title) + 2 + 22 -- room for the close button
+        local widest = TextWidth(title) + 2 + 25 -- room for the close button
         for i = 1, count do
             local e, row = entries[i], rows[i]
             local left = (e.indent and 10 or 2) + levelW + 6
