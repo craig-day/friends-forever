@@ -13,12 +13,14 @@ local ICON_GAP     = 1
 local defaults = {
     shown  = true,
     locked = false,
-    showBNet = true,
     useGroups = true, -- group by FriendGroups groups when that addon is loaded
-    inGameOnly = false,      -- hide Battle.net friends who aren't logged into WoW
-    sameProjectOnly = false, -- hide friends playing a different WoW version/ruleset
-    hideAFK = false,         -- hide friends who are AFK
-    hideDND = false,         -- hide friends who are DND (busy)
+    -- Filters (see the *_FILTERS choice lists); every default shows everyone.
+    friendType    = "all",
+    gameFilter    = "all",
+    rulesetFilter = "all",
+    factionFilter = "all",
+    levelFilter   = "all",
+    statusFilter  = "all",
     showLevel = false,       -- level number to the left of each friend
     showGameIcon = false,    -- icons at the right end of the name line
     showRulesetIcon = false,
@@ -66,6 +68,34 @@ local SUB_FIELDS = {
 -- Same choices for the second line's additional info, where "none" just adds nothing.
 local SUB_EXTRA_FIELDS = { { "none", "Nothing" } }
 for i = 2, #SUB_FIELDS do SUB_EXTRA_FIELDS[#SUB_EXTRA_FIELDS + 1] = SUB_FIELDS[i] end
+-- Filter choices. "all" never hides anyone. A filter only judges friends it knows
+-- about: someone in the Battle.net app has no ruleset, faction or level, so only the
+-- friend type and game filters can hide them.
+local FRIEND_TYPE_FILTERS = {
+    { "all",       "All" },
+    { "character", "Character friends only" },
+    { "bnet",      "Battle.net friends only" },
+}
+local GAME_FILTERS = {
+    { "all",      "All" },
+    { "nomobile", "All except mobile" },
+    { "wow",      "Any WoW" },
+    { "same",     "Same as me" },
+}
+local SAME_FILTERS = {
+    { "all",  "All" },
+    { "same", "Same as me" },
+}
+local LEVEL_FILTERS = {
+    { "all", "All" },
+    { "max", "Max level only" },
+}
+local STATUS_FILTERS = {
+    { "all",      "Show everyone" },
+    { "noafk",    "Hide AFK" },
+    { "nodnd",    "Hide DND" },
+    { "noafkdnd", "Hide AFK and DND" },
+}
 local CLICK_ACTIONS = {
     { "inspect", "Inspect" },
     { "whisper", "Whisper" },
@@ -485,6 +515,47 @@ end
 -- Data collection
 ---------------------------------------------------------------------------
 
+local function MaxLevel()
+    if GetMaxPlayerLevel then return GetMaxPlayerLevel() end
+    return MAX_PLAYER_LEVEL
+end
+
+-- True when the friend should be listed under the current filter settings.
+-- Each filter leaves alone friends it has nothing to judge them by (see the
+-- *_FILTERS lists).
+local function PassesFilters(d)
+    local friendType = db.friendType
+    if friendType == "character" and d.isBNet then return false end
+    if friendType == "bnet" and not d.isBNet then return false end
+
+    local gameFilter = db.gameFilter
+    if gameFilter == "nomobile" and d.mobile then return false end
+    if gameFilter == "wow" and not d.inWoW then return false end
+    if gameFilter == "same" and not d.sameProject then return false end
+
+    if db.rulesetFilter == "same" then
+        -- Only Forever has rulesets; elsewhere this does nothing.
+        local _, mine = OwnGameInfo()
+        if mine and d.ruleset and d.ruleset ~= mine then return false end
+    end
+
+    if db.factionFilter == "same" then
+        local mine = PlayerFaction()
+        if mine and d.faction and d.faction ~= mine then return false end
+    end
+
+    if db.levelFilter == "max" and d.sameProject then
+        -- Max level differs between WoW versions, so only friends on yours are judged.
+        local max = MaxLevel()
+        if max and d.level and d.level > 0 and d.level < max then return false end
+    end
+
+    local status = db.statusFilter
+    if d.afk and (status == "noafk" or status == "noafkdnd") then return false end
+    if d.dnd and (status == "nodnd" or status == "noafkdnd") then return false end
+    return true
+end
+
 local function CollectFriends()
     local list = {}
 
@@ -509,25 +580,27 @@ local function CollectFriends()
                     afk       = info.afk,
                     dnd       = info.dnd,
                     groups    = ParseGroups(info.notes),
+                    inWoW       = true, -- character friends are always on your server
+                    sameProject = true,
                 }
             end
         end
     end
 
     -- Battle.net friends (only those currently playing WoW are invitable)
-    if db.showBNet and C_BattleNet and C_BattleNet.GetFriendAccountInfo and BNGetNumFriends then
+    if C_BattleNet and C_BattleNet.GetFriendAccountInfo and BNGetNumFriends then
         local numBNet = BNGetNumFriends() or 0
         for i = 1, numBNet do
             local acct = C_BattleNet.GetFriendAccountInfo(i)
             local game = acct and PickGameAccount(i, acct)
             local inWoW = IsWoWAccount(game)
-            local visible = game and game.isOnline
-            if db.inGameOnly and not inWoW then visible = false end
-            if db.sameProjectOnly and not IsSameProject(game) then visible = false end
-            if visible then
+            if game and game.isOnline then
                 local charName = game.characterName
                 local entry = {
                     isBNet    = true,
+                    inWoW     = inWoW,
+                    sameProject = IsSameProject(game),
+                    mobile    = Plain(game.clientProgram) == "BSAp" or Plain(game.isWowMobile) == true,
                     realName  = NonEmpty(acct.accountName),
                     battleTag = NonEmpty(acct.battleTag),
                     nickname  = ParseNickname(acct.note),
@@ -560,15 +633,11 @@ local function CollectFriends()
         end
     end
 
-    if db.hideAFK or db.hideDND then
-        local kept = {}
-        for _, d in ipairs(list) do
-            if not (db.hideAFK and d.afk) and not (db.hideDND and d.dnd) then
-                kept[#kept + 1] = d
-            end
-        end
-        list = kept
+    local kept = {}
+    for _, d in ipairs(list) do
+        if PassesFilters(d) then kept[#kept + 1] = d end
     end
+    list = kept
 
     for _, d in ipairs(list) do
         d.sortKey = HeadingText(d):lower()
@@ -1320,16 +1389,18 @@ local OPTIONS = {
     { page = "Groups", key = "hiddenGroups", kind = "hiddenGroups", label = "Hidden groups",
       tooltip = "Groups you've hidden from the panel by right-clicking their heading. A friend in a hidden group still shows under their other groups. Hidden groups don't apply when grouping is off." },
 
-    { page = "Filters", key = "showBNet", kind = "toggle", label = "Show Battle.net friends",
-      tooltip = "Include Battle.net friends as well as your in-game character friends." },
-    { page = "Filters", key = "inGameOnly", kind = "toggle", label = "Only friends logged into WoW",
-      tooltip = "Hide Battle.net friends who are only online in the Battle.net app, on mobile, or in another game." },
-    { page = "Filters", key = "sameProjectOnly", kind = "toggle", label = "Only friends on my game version",
-      tooltip = "Hide friends playing a different version or ruleset of WoW (for example Retail or Classic Era while you're on Forever). These are the friends you can't group with." },
-    { page = "Filters", key = "hideAFK", kind = "toggle", label = "Hide AFK friends",
-      tooltip = "Hide friends who are marked AFK, in game or in the Battle.net app." },
-    { page = "Filters", key = "hideDND", kind = "toggle", label = "Hide DND friends",
-      tooltip = "Hide friends who are marked DND (busy), in game or in the Battle.net app." },
+    { page = "Filters", key = "friendType", kind = "choice", choices = FRIEND_TYPE_FILTERS, label = "Friend type",
+      tooltip = "Which friends to list: character friends (added by character name), Battle.net friends (added by BattleTag), or both." },
+    { page = "Filters", key = "gameFilter", kind = "choice", choices = GAME_FILTERS, label = "Game",
+      tooltip = "\"All except mobile\" hides Battle.net friends who are only on the mobile app. \"Any WoW\" also hides friends in the Battle.net app or another game. \"Same as me\" shows only friends playing your version of WoW, the ones you can group with." },
+    { page = "Filters", key = "rulesetFilter", kind = "choice", choices = SAME_FILTERS, label = "Ruleset",
+      tooltip = "\"Same as me\" hides WoW Forever friends on a different ruleset (Normal, PvP, RP or RP-PvP) than you. Friends who aren't on WoW Forever are left to the Game filter." },
+    { page = "Filters", key = "factionFilter", kind = "choice", choices = SAME_FILTERS, label = "Faction",
+      tooltip = "\"Same as me\" hides friends on the other faction. Friends who aren't in WoW have no faction and are left to the Game filter." },
+    { page = "Filters", key = "levelFilter", kind = "choice", choices = LEVEL_FILTERS, label = "Level",
+      tooltip = "\"Max level only\" hides friends below the maximum level. Only friends playing your version of WoW are checked, since the maximum differs between versions." },
+    { page = "Filters", key = "statusFilter", kind = "choice", choices = STATUS_FILTERS, label = "Status",
+      tooltip = "Hide friends who are marked AFK or DND (busy), in game or in the Battle.net app." },
 
     { page = "Clicks", key = "leftClick", kind = "choice", choices = CLICK_ACTIONS, label = "Left-click a friend",
       tooltip = "What happens when you left-click a friend. Inspect only works on players who are nearby and in your group, targeted or focused." },
@@ -1355,6 +1426,11 @@ local function RegisterOptions()
     end
     local category, layout = Settings.RegisterVerticalLayoutCategory("Friends List Forever")
     local createDropdown = Settings.CreateDropdown or Settings.CreateDropDown
+    -- Filters get their own page nested under ours, where the client supports it.
+    local subcategories = {}
+    if Settings.RegisterVerticalLayoutSubcategory then
+        subcategories.Filters = Settings.RegisterVerticalLayoutSubcategory(category, "Filters")
+    end
 
     local VAR_TYPES = {
         toggle = Settings.VarType.Boolean,
@@ -1373,20 +1449,21 @@ local function RegisterOptions()
             or (opt.kind == "choice" and createDropdown and Settings.CreateControlTextContainer)
             or (opt.kind == "slider" and Settings.CreateSlider and Settings.CreateSliderOptions)
         if supported then
-            local setting = Settings.RegisterAddOnSetting(category, "FRIENDSLISTFOREVER_" .. opt.key:upper(), opt.key,
+            local cat = subcategories[opt.page] or category
+            local setting = Settings.RegisterAddOnSetting(cat, "FRIENDSLISTFOREVER_" .. opt.key:upper(), opt.key,
                 db, VAR_TYPES[opt.kind], opt.label, defaults[opt.key])
             setting:SetValueChangedCallback(function(_, value) OptionChanged(opt, value) end)
             if isToggle then
-                Settings.CreateCheckbox(category, setting, opt.tooltip)
+                Settings.CreateCheckbox(cat, setting, opt.tooltip)
             elseif opt.kind == "slider" then
                 local options = Settings.CreateSliderOptions(opt.min, opt.max, opt.step)
                 if MinimalSliderWithSteppersMixin and MinimalSliderWithSteppersMixin.Label then
                     options:SetLabelFormatter(MinimalSliderWithSteppersMixin.Label.Right,
                         function(value) return ("%d%%"):format(value) end)
                 end
-                Settings.CreateSlider(category, setting, options, opt.tooltip)
+                Settings.CreateSlider(cat, setting, options, opt.tooltip)
             else
-                createDropdown(category, setting, function()
+                createDropdown(cat, setting, function()
                     local container = Settings.CreateControlTextContainer()
                     for _, choice in ipairs(opt.choices) do
                         container:Add(choice[1], choice[2])
@@ -1526,6 +1603,16 @@ events:SetScript("OnEvent", function(_, event, arg1)
         if db.opacity then -- the single opacity setting became two
             db.bgOpacity, db.fgOpacity, db.opacity = db.opacity, db.opacity, nil
         end
+        -- The on/off filters became dropdowns (1.4.0).
+        if db.showBNet == false and db.friendType == nil then db.friendType = "character" end
+        if db.gameFilter == nil then
+            if db.sameProjectOnly then db.gameFilter = "same"
+            elseif db.inGameOnly then db.gameFilter = "wow" end
+        end
+        if db.statusFilter == nil and (db.hideAFK or db.hideDND) then
+            db.statusFilter = (db.hideAFK and db.hideDND) and "noafkdnd" or (db.hideAFK and "noafk" or "nodnd")
+        end
+        db.showBNet, db.inGameOnly, db.sameProjectOnly, db.hideAFK, db.hideDND = nil, nil, nil, nil, nil
         for k, v in pairs(defaults) do
             if db[k] == nil then db[k] = v end
         end
@@ -1574,8 +1661,9 @@ SlashCmdList.FRIENDSLISTFOREVER = function(msg)
         Layout()
         print("|cff82c5ffFriends List Forever|r: panel unlocked.")
     elseif msg == "bnet" then
-        db.showBNet = not db.showBNet
-        print("|cff82c5ffFriends List Forever|r: Battle.net friends " .. (db.showBNet and "shown." or "hidden."))
+        -- Switches between all friends and character friends only.
+        db.friendType = db.friendType == "character" and "all" or "character"
+        print("|cff82c5ffFriends List Forever|r: Battle.net friends " .. (db.friendType == "all" and "shown." or "hidden."))
         Refresh()
     elseif msg == "groups" then
         db.useGroups = not db.useGroups

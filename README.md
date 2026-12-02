@@ -10,7 +10,7 @@ A World of Warcraft addon that shows your online friends in a small panel you ca
 - **FriendGroups support.** If you use the FriendGroups addon, friends are shown under the same groups, in the same order. Click a group heading to collapse it, or right-click it to hide that group. A friend in a hidden group still shows under their other groups.
 - **Two-line names.** Choose what each friend's two lines show: character name, real name, FriendGroups nickname or BattleTag on top, with up to two fallbacks for friends who don't have your first choice (for example real name, then nickname, then BattleTag). The character name is always the last fallback. The second line can also show their location, their level, race and class (all together, level and class, or just the level or class), or their other FriendGroups groups, plus one more of these as additional info, shown as "second line - additional info". The level number beside each name can be turned off.
 - **Icons.** Optional icons at the end of each name show the game a friend is playing (WoW Forever, Retail, Classic or another Blizzard game), their WoW Forever ruleset (PvP, RP or RP-PvP), their faction and their class. Each one has its own setting, and all are off to start with.
-- **Filters.** Hide Battle.net friends who are only in the app, friends playing a different version of WoW than you, or friends who are AFK or DND.
+- **Filters.** Narrow the list by friend type (character or Battle.net friends), game (everything except mobile, any WoW, or the same version as you), WoW Forever ruleset, faction, level (max level only) and status (hide AFK and/or DND friends). Each filter shows everyone until you change it.
 - **Configurable clicks.** Left-click inspects a friend by default. Right-click opens a menu to whisper, invite or inspect. Either click can be set to any of these.
 - **EllesmereUI support.** With [EllesmereUI](https://www.curseforge.com/wow/addons/ellesmereui) installed, the panel uses your EllesmereUI theme and the settings also appear in the EllesmereUI options window.
 
@@ -45,12 +45,12 @@ Type `/flf` to show or hide the panel. Drag it by its title or any row to move i
 | `/flf` | Show or hide the panel |
 | `/flf options` | Open the settings |
 | `/flf lock` / `/flf unlock` | Stop or allow moving and resizing the panel |
-| `/flf bnet` | Show or hide Battle.net friends |
+| `/flf bnet` | Show or hide Battle.net friends (switches the Friend type filter) |
 | `/flf groups` | Turn FriendGroups grouping on or off |
 | `/flf unhide` | Show all hidden groups again (or `/flf unhide <group>` for one) |
 | `/flf reset` | Move the panel back to the middle of the screen at its original size |
 
-All settings are in **Game Menu → Options → AddOns → Friends List Forever**, and in the EllesmereUI options window if you use EllesmereUI. To bring back hidden groups, use **Show hidden groups** in the game's Options, untick them on the EllesmereUI Groups page, or type `/flf unhide`.
+All settings are in **Game Menu → Options → AddOns → Friends List Forever**, with the filters on its **Filters** sub-page, and in the EllesmereUI options window if you use EllesmereUI. To bring back hidden groups, use **Show hidden groups** in the game's Options, untick them on the EllesmereUI Groups page, or type `/flf unhide`.
 
 **About inspecting:** WoW only lets addons inspect players who are nearby and in your group, or who you have targeted or focused. For anyone else, the panel tells you in chat why it can't inspect them.
 
