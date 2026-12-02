@@ -21,7 +21,7 @@ local defaults = {
     factionFilter = "all",
     levelFilter   = "all",
     statusFilter  = "all",
-    showLevel = false,       -- level number to the left of each friend
+    showLevel = false,       -- level after each friend's name, as "Name [60]"
     showGameIcon = false,    -- icons at the right end of the name line
     showRulesetIcon = false,
     showFactionIcon = false,
@@ -865,7 +865,6 @@ local euiSkin
 
 local function SkinRow(row)
     if not euiSkin then return end
-    euiSkin.Font(row.level)
     euiSkin.Font(row.name)
     euiSkin.Font(row.sub)
 end
@@ -1057,14 +1056,14 @@ local function GetRow(i)
     row:RegisterForClicks("LeftButtonUp", "RightButtonUp")
     row:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
 
-    row.level = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    row.level:SetWidth(22)
-    row.level:SetHeight(LINE_HEIGHT)
-    row.level:SetJustifyH("RIGHT")
+    -- Invisible marker for where the name line starts; moved for indented friends
+    -- and to centre one-line group headings.
+    row.start = row:CreateTexture(nil, "BACKGROUND")
+    row.start:SetSize(1, LINE_HEIGHT)
 
     row.name = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     row.name:SetHeight(LINE_HEIGHT)
-    row.name:SetPoint("LEFT", row.level, "RIGHT", 6, 0)
+    row.name:SetPoint("LEFT", row.start, "RIGHT", 6, 0)
     row.name:SetPoint("RIGHT", -2, 0)
     row.name:SetJustifyH("LEFT")
     row.name:SetWordWrap(false)
@@ -1121,7 +1120,7 @@ local function SetupIcons(row, d)
         tex:Show()
     end
     row.name:ClearAllPoints()
-    row.name:SetPoint("LEFT", row.level, "RIGHT", 6, 0)
+    row.name:SetPoint("LEFT", row.start, "RIGHT", 6, 0)
     if shown[1] then
         row.name:SetPoint("RIGHT", shown[1], "LEFT", -2, 0)
         row.iconWidth = #shown * (ICON_SIZE + ICON_GAP) - ICON_GAP + 2
@@ -1134,10 +1133,8 @@ end
 -- Each Setup function fills a row and returns its height.
 local function SetupHeaderRow(row, e)
     row.data, row.header, row.collapsed = nil, e.header, e.collapsed
-    row.level:ClearAllPoints()
-    row.level:SetPoint("LEFT", 2, 0)
-    row.level:SetWidth(db.showLevel and 22 or 1) -- keep headings lined up with friends
-    row.level:SetText("")
+    row.start:ClearAllPoints()
+    row.start:SetPoint("LEFT", 2, 0)
     SetupIcons(row, nil)
     row.name:SetText(("%s %s |cff999999(%d)|r"):format(e.collapsed and "+" or "-", e.header, e.count))
     if euiSkin and euiSkin.IsEnabled() then
@@ -1156,13 +1153,14 @@ local function SetupFriendRow(row, e)
     local sub = SubText(d, e.group)
     local height = sub and (LINE_HEIGHT * 2 + 3) or (LINE_HEIGHT + 3)
 
-    row.level:ClearAllPoints()
-    row.level:SetPoint("TOPLEFT", e.indent and 10 or 2, -2)
-    row.level:SetWidth(db.showLevel and 22 or 1)
-    row.level:SetText(db.showLevel and d.level and d.level > 0 and d.level or "")
+    row.start:ClearAllPoints()
+    row.start:SetPoint("TOPLEFT", e.indent and 10 or 2, -2)
     SetupIcons(row, d)
 
-    row.name:SetText(HeadingText(d) .. StatusTag(d.afk, d.dnd))
+    -- "Name [60]", with the level as part of the name when that setting is on.
+    local suffix = ""
+    if db.showLevel and d.level and d.level > 0 then suffix = (" [%d]"):format(d.level) end
+    row.name:SetText(HeadingText(d) .. suffix .. StatusTag(d.afk, d.dnd))
     if d.className then
         row.name:SetTextColor(ClassColor(d.className))
     elseif d.isBNet then
@@ -1203,12 +1201,11 @@ function Layout()
 
     if db.autoWidth then
         -- Widest of the title (plus close button) and every row's text, counting
-        -- where that text starts: row padding, indent and the level column.
-        local levelW = db.showLevel and 22 or 1
+        -- where that text starts: row padding, indent and the start marker.
         local widest = TextWidth(title) + 2 + 42 -- room for the gear and close buttons
         for i = 1, count do
             local e, row = entries[i], rows[i]
-            local left = (e.indent and 10 or 2) + levelW + 6
+            local left = (e.indent and 10 or 2) + 1 + 6
             local text = TextWidth(row.name) + row.iconWidth
             if row.sub:IsShown() then text = math.max(text, TextWidth(row.sub)) end
             widest = math.max(widest, left + text + 2)
@@ -1371,8 +1368,8 @@ local OPTIONS = {
       tooltip = "What to show under each friend's name. \"Other FriendGroups groups\" lists the friend's other groups besides the one they're shown under." },
     { page = "Display", key = "subExtraField", kind = "choice", choices = SUB_EXTRA_FIELDS, label = "Second line additional info",
       tooltip = "Added after the second line, as \"<second line> - <additional info>\". Shown on its own if the friend has nothing for the second line." },
-    { page = "Display", key = "showLevel", kind = "toggle", label = "Show level",
-      tooltip = "Show each friend's level to the left of their name." },
+    { page = "Display", key = "showLevel", kind = "toggle", label = "Show level in name",
+      tooltip = "Put each friend's level after their name, as \"Name [60]\"." },
     { page = "Display", key = "showGameIcon", kind = "toggle", label = "Show game icon",
       tooltip = "Show which game each friend is playing (WoW Forever, Retail, Classic, the Battle.net app or another Blizzard game) as an icon at the end of their name." },
     { page = "Display", key = "showRulesetIcon", kind = "toggle", label = "Show ruleset icon",
