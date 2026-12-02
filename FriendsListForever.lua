@@ -1,7 +1,9 @@
 -- Friends List Forever: a movable panel listing your online friends.
 local ADDON_NAME = ...
 
-local HEADER_HEIGHT = 16 -- FriendGroups group heading rows
+local HEADER_HEIGHT = 18 -- FriendGroups group heading rows
+local GROUP_INDENT  = 16 -- how far friends under a group heading are indented
+local HEADING_X     = 9  -- where heading text starts: row padding plus the start marker's gap
 local LINE_HEIGHT   = 13 -- each text line in a friend row
 local PANEL_WIDTH  = 240
 local TITLE_HEIGHT = 22
@@ -866,6 +868,7 @@ local euiSkin
 local function SkinRow(row)
     if not euiSkin then return end
     euiSkin.Font(row.name)
+    euiSkin.Font(row.heading)
     euiSkin.Font(row.sub)
 end
 
@@ -1075,6 +1078,24 @@ local function GetRow(i)
     row.sub:SetJustifyH("LEFT")
     row.sub:SetWordWrap(false)
 
+    -- Group headings use their own, larger text.
+    row.heading = row:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    row.heading:SetPoint("LEFT", row.start, "RIGHT", 6, 0)
+    row.heading:SetPoint("RIGHT", -2, 0)
+    row.heading:SetJustifyH("LEFT")
+    row.heading:SetWordWrap(false)
+
+    -- A grouped friend's piece of a thin line in the indent; the pieces join into
+    -- one line running down from the group heading.
+    row.groupLine = row:CreateTexture(nil, "ARTWORK")
+    row.groupLine:SetColorTexture(0.85, 0.85, 0.85, 0.35)
+    -- Snapped to the screen's pixels, so a one-pixel width stays exactly one pixel.
+    if row.groupLine.SetSnapToPixelGrid then
+        row.groupLine:SetSnapToPixelGrid(true)
+        row.groupLine:SetTexelSnappingBias(0.5)
+    end
+    row.groupLine:Hide() -- placed by SetupFriendRow, under its heading's first letter
+
     row.icons = {}
     for k = 1, #ICON_KINDS do
         local tex = row:CreateTexture(nil, "ARTWORK")
@@ -1130,18 +1151,38 @@ local function SetupIcons(row, d)
     end
 end
 
+-- Group heading color: EllesmereUI's accent when themed, else gold.
+local function HeaderColor()
+    if euiSkin and euiSkin.IsEnabled() then return euiSkin.GetAccentColor() end
+    return 1, 0.82, 0
+end
+
+-- Set by each group heading for the friends listed after it (rows are set up in order).
+local groupLineX = HEADING_X + 8
+
 -- Each Setup function fills a row and returns its height.
 local function SetupHeaderRow(row, e)
     row.data, row.header, row.collapsed = nil, e.header, e.collapsed
     row.start:ClearAllPoints()
     row.start:SetPoint("LEFT", 2, 0)
     SetupIcons(row, nil)
-    row.name:SetText(("%s %s |cff999999(%d)|r"):format(e.collapsed and "+" or "-", e.header, e.count))
-    if euiSkin and euiSkin.IsEnabled() then
-        row.name:SetTextColor(euiSkin.GetAccentColor()) -- EllesmereUI accent instead of gold
-    else
-        row.name:SetTextColor(1, 0.82, 0)
+    row.name:SetText("")
+    row.name:Hide()
+    -- Measure the "- " before the group name, so the friends' line below can run
+    -- under the name's first letter.
+    -- (Unbounded width, since a long name is cut short to fit.)
+    local fs = row.heading
+    local function width()
+        return fs.GetUnboundedStringWidth and fs:GetUnboundedStringWidth() or fs:GetStringWidth()
     end
+    local rest = ("%s |cff999999(%d)|r"):format(e.header, e.count)
+    fs:SetText(rest)
+    local restWidth = width()
+    fs:SetText((e.collapsed and "+ " or "- ") .. rest)
+    groupLineX = HEADING_X + (width() - restWidth) + 2
+    row.heading:SetTextColor(HeaderColor())
+    row.heading:Show()
+    row.groupLine:Hide()
     row.sub:Hide()
     return HEADER_HEIGHT
 end
@@ -1153,8 +1194,11 @@ local function SetupFriendRow(row, e)
     local sub = SubText(d, e.group)
     local height = sub and (LINE_HEIGHT * 2 + 3) or (LINE_HEIGHT + 3)
 
+    -- Grouped friends are indented, and far enough that their names (7 pixels past
+    -- the start) keep a gap from the group's line.
+    row.left = e.indent and math.max(GROUP_INDENT, math.floor(groupLineX + 0.5) - 1) or 2
     row.start:ClearAllPoints()
-    row.start:SetPoint("TOPLEFT", e.indent and 10 or 2, -2)
+    row.start:SetPoint("TOPLEFT", row.left, -2)
     SetupIcons(row, d)
 
     -- "Name [60]", with the level as part of the name when that setting is on.
@@ -1171,6 +1215,23 @@ local function SetupFriendRow(row, e)
 
     row.sub:SetText(sub or "")
     row.sub:SetShown(sub ~= nil)
+
+    row.heading:Hide()
+    row.name:Show()
+    if e.indent then
+        local x = math.floor(groupLineX + 0.5)
+        -- One screen pixel wide. A UI unit is usually more than one pixel, so 1
+        -- would look thick; this converts a pixel into the row's units.
+        local _, screenHeight = GetPhysicalScreenSize()
+        local onePixel = (768 / screenHeight) / row:GetEffectiveScale()
+        row.groupLine:SetWidth(onePixel)
+        row.groupLine:ClearAllPoints()
+        row.groupLine:SetPoint("TOP", row, "TOPLEFT", x, 0)
+        row.groupLine:SetPoint("BOTTOM", row, "BOTTOMLEFT", x, 0)
+        row.groupLine:Show()
+    else
+        row.groupLine:Hide()
+    end
     return height
 end
 
@@ -1205,8 +1266,8 @@ function Layout()
         local widest = TextWidth(title) + 2 + 42 -- room for the gear and close buttons
         for i = 1, count do
             local e, row = entries[i], rows[i]
-            local left = (e.indent and 10 or 2) + 1 + 6
-            local text = TextWidth(row.name) + row.iconWidth
+            local left = (e.header and 2 or row.left) + 1 + 6
+            local text = e.header and TextWidth(row.heading) or (TextWidth(row.name) + row.iconWidth)
             if row.sub:IsShown() then text = math.max(text, TextWidth(row.sub)) end
             widest = math.max(widest, left + text + 2)
         end
@@ -1380,8 +1441,7 @@ local OPTIONS = {
       tooltip = "Show each friend's class as an icon at the end of their name." },
 
     { page = "Groups", key = "useGroups", kind = "toggle", label = "Group by FriendGroups",
-      tooltip = "Show friends under the groups you set up in the FriendGroups addon. Has no effect if FriendGroups isn't loaded." },
-    -- Not a stored value: a "Show hidden groups" button in the game's Options, and a
+      tooltip = "Show friends under the groups you set up in the FriendGroups addon. Has no effect if FriendGroups isn't loaded." },    -- Not a stored value: a "Show hidden groups" button in the game's Options, and a
     -- checkbox per group on the EllesmereUI page (groups change, so it's built on open).
     { page = "Groups", key = "hiddenGroups", kind = "hiddenGroups", label = "Hidden groups",
       tooltip = "Groups you've hidden from the panel by right-clicking their heading. A friend in a hidden group still shows under their other groups. Hidden groups don't apply when grouping is off." },
