@@ -16,6 +16,8 @@ local defaults = {
     shown  = true,
     locked = false,
     useGroups = true, -- group by FriendGroups groups when that addon is loaded
+    showGuild = false, -- online guild members under their own group
+    groupLimit = 0,    -- most members shown per group before "Show N more"; 0 = all
     -- Filters (see the *_FILTERS choice lists); every default shows everyone.
     friendType    = "all",
     gameFilter    = "all",
@@ -127,6 +129,27 @@ local CLICK_ACTIONS = {
 -- FriendGroups stores group membership in friend notes: "note text#Group A#Group B".
 local FG_NO_GROUP  = "[No Group]"
 local FG_FAVORITES = "[Favorites]"
+-- Our own group for online guild members (the showGuild setting), always listed last.
+local GUILD_GROUP = "[Guild]"
+
+-- What a group's heading says: the guild's name for the guild group.
+local function GroupLabel(group)
+    if group == GUILD_GROUP then
+        local name = IsInGuild and IsInGuild() and GetGuildInfo and GetGuildInfo("player")
+        return (type(name) == "string" and name ~= "") and name or "Guild"
+    end
+    return group
+end
+
+-- Ask the server for a fresh guild roster; GUILD_ROSTER_UPDATE follows.
+local function RequestGuildRoster()
+    if not (db and db.showGuild and IsInGuild and IsInGuild()) then return end
+    if C_GuildInfo and C_GuildInfo.GuildRoster then
+        C_GuildInfo.GuildRoster()
+    elseif GuildRoster then
+        GuildRoster()
+    end
+end
 
 local db
 local rows = {}
@@ -557,9 +580,10 @@ end
 -- Each filter leaves alone friends it has nothing to judge them by (see the
 -- *_FILTERS lists).
 local function PassesFilters(d)
+    -- Guild members aren't a kind of friend, so the friend type filter leaves them be.
     local friendType = db.friendType
     if friendType == "character" and d.isBNet then return false end
-    if friendType == "bnet" and not d.isBNet then return false end
+    if friendType == "bnet" and not d.isBNet and not d.isGuild then return false end
 
     local gameFilter = db.gameFilter
     if gameFilter == "nomobile" and d.mobile then return false end
@@ -666,6 +690,40 @@ local function CollectFriends()
         end
     end
 
+    -- Online guild members, for the guild group. Someone who's also a friend shows
+    -- in both places, as with friends in several groups.
+    if db.showGuild and IsInGuild and IsInGuild() and GetNumGuildMembers and GetGuildRosterInfo then
+        local me = UnitName("player")
+        local game, ruleset = OwnGameInfo()
+        for i = 1, GetNumGuildMembers() or 0 do
+            local name, rank, _, level, className, zone, _, _, online, status, _, _, _, isMobile = GetGuildRosterInfo(i)
+            if type(name) == "string" and online and not isMobile then
+                name = name:gsub("%-$", "") -- realmless servers can leave a bare "-"
+                local short = name:match("^[^-]+") or name
+                if short ~= me then
+                    list[#list + 1] = {
+                        isGuild   = true,
+                        game      = game,
+                        ruleset   = ruleset,
+                        faction   = PlayerFaction(),
+                        charName  = short,
+                        guildRank = NonEmpty(rank),
+                        whisperTo = name,
+                        inviteTo  = name,
+                        level     = level,
+                        className = className,
+                        location  = NonEmpty(zone),
+                        afk       = status == 1 or status == "<AFK>",
+                        dnd       = status == 2 or status == "<DND>",
+                        groups    = {},
+                        inWoW       = true,
+                        sameProject = true,
+                    }
+                end
+            end
+        end
+    end
+
     local kept = {}
     for _, d in ipairs(list) do
         if PassesFilters(d) then kept[#kept + 1] = d end
@@ -683,6 +741,8 @@ end
 -- (FriendGroups_SavedVars.group_order) or alphabetical, with [No Group] last.
 local function CompareGroups(a, b)
     if a == b then return false end
+    if a == GUILD_GROUP then return false end
+    if b == GUILD_GROUP then return true end
     if a == FG_FAVORITES then return true end
     if b == FG_FAVORITES then return false end
     if a == FG_NO_GROUP then return false end
@@ -724,24 +784,21 @@ local function AllGroups()
             end
         end
     end
+    if db.showGuild and IsInGuild and IsInGuild() then add(GUILD_GROUP) end
     for g in pairs(db.hiddenGroups) do add(g) end
     table.sort(names, CompareGroups)
     return names
 end
 
+-- Groups showing all their members past the groupLimit setting ("Show N more"
+-- clicked). Kept for the session only.
+local expandedGroups = {}
+
 -- Turns the friend list into display entries: either plain friends, or
--- group headers each followed by their (possibly collapsed) members.
+-- group headers each followed by their (possibly collapsed) members. Guild members
+-- always go under the guild group, last. The count returned is friends only.
 local function BuildDisplayList(list)
     local entries = {}
-    if not UsingGroups() then
-        -- Flat list: hidden groups don't apply, so turning grouping off shows everyone.
-        for _, d in ipairs(list) do
-            entries[#entries + 1] = { friend = d }
-        end
-        return entries, #list
-    end
-
-    local showFavorites = FriendGroups_SavedVars and FriendGroups_SavedVars.add_favorite_group
     local members, names = {}, {}
     local function add(group, d)
         if not members[group] then
@@ -752,28 +809,47 @@ local function BuildDisplayList(list)
         m[#m + 1] = d
     end
 
+    local grouped = UsingGroups()
+    local showFavorites = FriendGroups_SavedVars and FriendGroups_SavedVars.add_favorite_group
+    local shown = 0
     for _, d in ipairs(list) do
-        if d.favorite and showFavorites then add(FG_FAVORITES, d) end
-        if #d.groups == 0 then
-            add(FG_NO_GROUP, d)
+        if d.isGuild then
+            add(GUILD_GROUP, d)
+        elseif not grouped then
+            -- Flat list: hidden groups don't apply, so turning grouping off shows everyone.
+            entries[#entries + 1] = { friend = d }
+            shown = shown + 1
         else
-            for _, g in ipairs(d.groups) do add(g, d) end
+            if d.favorite and showFavorites then add(FG_FAVORITES, d) end
+            if #d.groups == 0 then
+                add(FG_NO_GROUP, d)
+            else
+                for _, g in ipairs(d.groups) do add(g, d) end
+            end
         end
     end
 
     -- Hidden groups are left out entirely. A friend in several groups still shows
     -- under the others; `shown` counts friends left in at least one group.
     table.sort(names, CompareGroups)
-    local seen, shown = {}, 0
+    local seen = {}
     for _, g in ipairs(names) do
         if not db.hiddenGroups[g] then
             local collapsed = db.collapsed[g]
-            entries[#entries + 1] = { header = g, count = #members[g], collapsed = collapsed }
-            for _, d in ipairs(members[g]) do
-                if not seen[d] then seen[d], shown = true, shown + 1 end
-                if not collapsed then
+            local total = #members[g]
+            entries[#entries + 1] = { header = g, count = total, collapsed = collapsed }
+            -- Past the groupLimit setting, the rest wait behind a "Show N more" row.
+            local limit = db.groupLimit or 0
+            local limited = limit > 0 and total > limit
+            local showAll = not limited or expandedGroups[g]
+            for i, d in ipairs(members[g]) do
+                if not seen[d] and not d.isGuild then seen[d], shown = true, shown + 1 end
+                if not collapsed and (showAll or i <= limit) then
                     entries[#entries + 1] = { friend = d, indent = true, group = g }
                 end
+            end
+            if limited and not collapsed then
+                entries[#entries + 1] = { more = g, hidden = showAll and 0 or total - limit }
             end
         end
     end
@@ -906,7 +982,7 @@ end
 local function Row_OnEnter(self)
     if self.header then
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-        GameTooltip:AddLine(self.header)
+        GameTooltip:AddLine(GroupLabel(self.header))
         GameTooltip:AddLine(self.collapsed and "Click to expand" or "Click to collapse", 0.5, 0.8, 1)
         GameTooltip:AddLine("Right-click to hide the group", 0.5, 0.8, 1)
         GameTooltip:Show()
@@ -920,6 +996,7 @@ local function Row_OnEnter(self)
     if d.nickname then GameTooltip:AddDoubleLine("Nickname", d.nickname, 0.7, 0.7, 0.7, 1, 1, 1) end
     if d.realName then GameTooltip:AddDoubleLine("Real name", d.realName, 0.7, 0.7, 0.7, 1, 1, 1) end
     if d.battleTag then GameTooltip:AddDoubleLine("BattleTag", d.battleTag, 0.7, 0.7, 0.7, 1, 1, 1) end
+    if d.guildRank then GameTooltip:AddDoubleLine("Guild rank", d.guildRank, 0.7, 0.7, 0.7, 1, 1, 1) end
     if #d.groups > 0 then
         GameTooltip:AddLine("Groups: " .. table.concat(d.groups, ", "), 1, 0.82, 0)
     end
@@ -958,7 +1035,7 @@ end
 local function HideGroup(group)
     db.hiddenGroups[group] = true
     Refresh()
-    Print(("Hid %s. Type /flf unhide to show hidden groups again."):format(group))
+    Print(("Hid %s. Type /flf unhide to show hidden groups again."):format(GroupLabel(group)))
 end
 
 -- Unhides one group (matched ignoring case) or, with no name, all of them.
@@ -966,7 +1043,7 @@ end
 local function UnhideGroups(name)
     local count = 0
     for g in pairs(db.hiddenGroups) do
-        if not name or g:lower() == name:lower() then
+        if not name or g:lower() == name:lower() or GroupLabel(g):lower() == name:lower() then
             db.hiddenGroups[g] = nil
             count = count + 1
         end
@@ -980,7 +1057,7 @@ local function OpenGroupMenu(owner, group)
     local collapseText = db.collapsed[group] and "Expand" or "Collapse"
     if MenuUtil and MenuUtil.CreateContextMenu then
         MenuUtil.CreateContextMenu(owner, function(_, root)
-            root:CreateTitle(group)
+            root:CreateTitle(GroupLabel(group))
             root:CreateButton(collapseText, function() ToggleCollapsed(group) end)
             root:CreateButton("Hide group", function() HideGroup(group) end)
         end)
@@ -992,7 +1069,7 @@ local function OpenGroupMenu(owner, group)
                 info.text, info.func, info.notCheckable, info.isTitle = text, func, true, isTitle
                 UIDropDownMenu_AddButton(info)
             end
-            add(group, nil, true)
+            add(GroupLabel(group), nil, true)
             add(collapseText, function() ToggleCollapsed(group) end)
             add("Hide group", function() HideGroup(group) end)
         end, "MENU")
@@ -1001,6 +1078,11 @@ local function OpenGroupMenu(owner, group)
 end
 
 local function Row_OnClick(self, button)
+    if self.more then
+        expandedGroups[self.more] = not expandedGroups[self.more] or nil
+        Refresh()
+        return
+    end
     if self.header then
         GameTooltip:Hide()
         if button == "RightButton" then
@@ -1214,9 +1296,27 @@ end
 -- Set by each group heading for the friends listed after it (rows are set up in order).
 local groupLineX = HEADING_X + 8
 
+-- The thin line beside a group's rows, under the first letter of its name.
+local function PlaceGroupLine(row, show)
+    if not show then
+        row.groupLine:Hide()
+        return
+    end
+    local x = math.floor(groupLineX + 0.5)
+    -- One screen pixel wide. A UI unit is usually more than one pixel, so 1
+    -- would look thick; this converts a pixel into the row's units.
+    local _, screenHeight = GetPhysicalScreenSize()
+    local onePixel = (768 / screenHeight) / row:GetEffectiveScale()
+    row.groupLine:SetWidth(onePixel)
+    row.groupLine:ClearAllPoints()
+    row.groupLine:SetPoint("TOP", row, "TOPLEFT", x, 0)
+    row.groupLine:SetPoint("BOTTOM", row, "BOTTOMLEFT", x, 0)
+    row.groupLine:Show()
+end
+
 -- Each Setup function fills a row and returns its height.
 local function SetupHeaderRow(row, e)
-    row.data, row.header, row.collapsed = nil, e.header, e.collapsed
+    row.data, row.header, row.collapsed, row.more = nil, e.header, e.collapsed, nil
     row.start:ClearAllPoints()
     row.start:SetPoint("LEFT", 2, 0)
     SetupIcons(row, nil)
@@ -1230,7 +1330,7 @@ local function SetupHeaderRow(row, e)
         return fs.GetUnboundedStringWidth and fs:GetUnboundedStringWidth() or fs:GetStringWidth()
     end
     local countColor = ColorCode(AdjustColor(0.6, 0.6, 0.6, db.nameBrightness))
-    local rest = ("%s %s(%d)|r"):format(e.header, countColor, e.count)
+    local rest = ("%s %s(%d)|r"):format(GroupLabel(e.header), countColor, e.count)
     fs:SetText(rest)
     local restWidth = width()
     fs:SetText((e.collapsed and "+ " or "- ") .. rest)
@@ -1245,7 +1345,7 @@ end
 
 local function SetupFriendRow(row, e)
     local d = e.friend
-    row.data, row.header, row.collapsed = d, nil, nil
+    row.data, row.header, row.collapsed, row.more = d, nil, nil, nil
 
     local sub = SubText(d, e.group)
     local height = sub and (LINE_HEIGHT * 2 + 3) or (LINE_HEIGHT + 3)
@@ -1275,21 +1375,24 @@ local function SetupFriendRow(row, e)
 
     row.heading:Hide()
     row.name:Show()
-    if e.indent then
-        local x = math.floor(groupLineX + 0.5)
-        -- One screen pixel wide. A UI unit is usually more than one pixel, so 1
-        -- would look thick; this converts a pixel into the row's units.
-        local _, screenHeight = GetPhysicalScreenSize()
-        local onePixel = (768 / screenHeight) / row:GetEffectiveScale()
-        row.groupLine:SetWidth(onePixel)
-        row.groupLine:ClearAllPoints()
-        row.groupLine:SetPoint("TOP", row, "TOPLEFT", x, 0)
-        row.groupLine:SetPoint("BOTTOM", row, "BOTTOMLEFT", x, 0)
-        row.groupLine:Show()
-    else
-        row.groupLine:Hide()
-    end
+    PlaceGroupLine(row, e.indent)
     return height
+end
+
+-- "Show 5 more" (or "Show less") at the end of a group longer than the limit.
+local function SetupMoreRow(row, e)
+    row.data, row.header, row.collapsed, row.more = nil, nil, nil, e.more
+    row.left = math.max(GROUP_INDENT, math.floor(groupLineX + 0.5) - 1)
+    row.start:ClearAllPoints()
+    row.start:SetPoint("TOPLEFT", row.left, -2)
+    SetupIcons(row, nil)
+    row.name:SetText(e.hidden > 0 and ("Show %d more"):format(e.hidden) or "Show less")
+    row.name:SetTextColor(AdjustColor(0.5, 0.8, 1, db.nameBrightness))
+    row.sub:Hide()
+    row.heading:Hide()
+    row.name:Show()
+    PlaceGroupLine(row, true)
+    return LINE_HEIGHT + 3
 end
 
 -- Full width of a FontString's text, even when it's cut off to fit its row.
@@ -1312,7 +1415,13 @@ function Layout()
     for i = 1, count do
         local e = entries[i]
         local row = GetRow(i)
-        heights[i] = e.header and SetupHeaderRow(row, e) or SetupFriendRow(row, e)
+        if e.header then
+            heights[i] = SetupHeaderRow(row, e)
+        elseif e.more then
+            heights[i] = SetupMoreRow(row, e)
+        else
+            heights[i] = SetupFriendRow(row, e)
+        end
         total = total + heights[i]
     end
     if count == 0 then total = total + HEADER_HEIGHT end
@@ -1357,7 +1466,7 @@ function Layout()
         y = y + heights[i]
     end
     for i = count + 1, #rows do
-        rows[i].data, rows[i].header = nil, nil
+        rows[i].data, rows[i].header, rows[i].more = nil, nil, nil
         rows[i]:Hide()
     end
 
@@ -1423,6 +1532,7 @@ local function SetShown(show)
         if C_FriendList and C_FriendList.ShowFriends then
             C_FriendList.ShowFriends() -- ask the server for fresh data
         end
+        RequestGuildRoster()
         Refresh()
     else
         panel:Hide()
@@ -1506,7 +1616,13 @@ local OPTIONS = {
       tooltip = "Show each friend's class as an icon at the end of their name." },
 
     { page = "Groups", key = "useGroups", kind = "toggle", label = "Group by FriendGroups",
-      tooltip = "Show friends under the groups you set up in the FriendGroups addon. Has no effect if FriendGroups isn't loaded." },    -- Not a stored value: a "Show hidden groups" button in the game's Options, and a
+      tooltip = "Show friends under the groups you set up in the FriendGroups addon. Has no effect if FriendGroups isn't loaded." },
+    { page = "Groups", key = "showGuild", kind = "toggle", label = "Show guild as a group",
+      tooltip = "List your online guild members under a group named after your guild, after your friends. Works with or without FriendGroups. A guild member who's also your friend shows in both places.",
+      onChange = function() RequestGuildRoster(); Refresh() end },
+    { page = "Groups", key = "groupLimit", kind = "slider", min = 0, max = 50, step = 1, label = "Max members per group",
+      format = function(value) return value == 0 and "No limit" or tostring(value) end,
+      tooltip = "The most members a group lists before a \"Show N more\" line, which you can click to show the rest (and \"Show less\" to hide them again). 0 shows everyone." },    -- Not a stored value: a "Show hidden groups" button in the game's Options, and a
     -- checkbox per group on the EllesmereUI page (groups change, so it's built on open).
     { page = "Groups", key = "hiddenGroups", kind = "hiddenGroups", label = "Hidden groups",
       tooltip = "Groups you've hidden from the panel by right-clicking their heading. A friend in a hidden group still shows under their other groups. Hidden groups don't apply when grouping is off." },
@@ -1581,7 +1697,7 @@ local function RegisterOptions()
                 local options = Settings.CreateSliderOptions(opt.min, opt.max, opt.step)
                 if MinimalSliderWithSteppersMixin and MinimalSliderWithSteppersMixin.Label then
                     options:SetLabelFormatter(MinimalSliderWithSteppersMixin.Label.Right,
-                        function(value) return ("%d%%"):format(value) end)
+                        opt.format or function(value) return ("%d%%"):format(value) end)
                 end
                 Settings.CreateSlider(cat, setting, options, opt.tooltip)
             else
@@ -1623,7 +1739,7 @@ local function BuildEUIPage(pageName, parent, yOffset)
                 h = 0
                 for _, g in ipairs(AllGroups()) do
                     local gh
-                    _, gh = W:Toggle(parent, g, y,
+                    _, gh = W:Toggle(parent, GroupLabel(g), y,
                         function() return db.hiddenGroups[g] == true end,
                         function(value)
                             db.hiddenGroups[g] = value or nil
@@ -1705,6 +1821,8 @@ events:RegisterEvent("BN_FRIEND_ACCOUNT_ONLINE")
 events:RegisterEvent("BN_FRIEND_ACCOUNT_OFFLINE")
 events:RegisterEvent("BN_CONNECTED")
 events:RegisterEvent("BN_DISCONNECTED")
+events:RegisterEvent("GUILD_ROSTER_UPDATE")
+events:RegisterEvent("PLAYER_GUILD_UPDATE")
 
 -- Coalesce bursts of friend events into a single refresh.
 local pending = false
@@ -1758,6 +1876,7 @@ C_Timer.NewTicker(30, function()
     if db and panel:IsShown() and C_FriendList and C_FriendList.ShowFriends then
         C_FriendList.ShowFriends()
     end
+    if db and panel:IsShown() then RequestGuildRoster() end
 end)
 
 ---------------------------------------------------------------------------
