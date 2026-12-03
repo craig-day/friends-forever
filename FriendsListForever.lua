@@ -34,6 +34,12 @@ local defaults = {
     autoWidth = true,      -- as wide as the longest line instead of a fixed width
     bgOpacity = 100,         -- background layer, in percent
     fgOpacity = 100,         -- text, rows and buttons, in percent
+    -- Text colors (see the *_COLORS choice lists and AdjustColor); defaults are the
+    -- original look.
+    nameBrightness = 100,    -- names, group headings and their counts, in percent
+    subColor = "grey",       -- second line
+    subBrightness = 100,
+    headingColor = "default",
     leftClick  = "inspect", -- what clicking a friend does (see CLICK_ACTIONS)
     rightClick = "menu",
     headingField = "character", -- top line of each friend row: first choice...
@@ -98,6 +104,18 @@ local STATUS_FILTERS = {
     { "nodnd",    "Hide DND" },
     { "noafkdnd", "Hide AFK and DND" },
 }
+local SUB_COLORS = {
+    { "grey",      "Grey" },
+    { "lightgrey", "Light grey" },
+    { "white",     "White" },
+    { "name",      "Same as name" },
+}
+local HEADING_COLORS = {
+    { "default", "Default (gold, or EllesmereUI accent)" },
+    { "white",   "White" },
+    { "class",   "Your class color" },
+    { "name",    "Same as names" },
+}
 local CLICK_ACTIONS = {
     { "inspect", "Inspect" },
     { "whisper", "Whisper" },
@@ -134,6 +152,19 @@ local function ClassColor(className)
     local c = token and colors and colors[token]
     if c then return c.r, c.g, c.b end
     return 1, 1, 1
+end
+
+-- A color at a brightness in percent: below 100 darkens it, above 100 blends it
+-- towards white (150 is halfway), so class colors stay recognisable as they lighten.
+local function AdjustColor(r, g, b, brightness)
+    local f = (brightness or 100) / 100
+    if f <= 1 then return r * f, g * f, b * f end
+    local t = math.min(f - 1, 1)
+    return r + (1 - r) * t, g + (1 - g) * t, b + (1 - b) * t
+end
+
+local function ColorCode(r, g, b)
+    return ("|cff%02x%02x%02x"):format(math.floor(r * 255 + 0.5), math.floor(g * 255 + 0.5), math.floor(b * 255 + 0.5))
 end
 
 local function StatusTag(afk, dnd)
@@ -1151,10 +1182,33 @@ local function SetupIcons(row, d)
     end
 end
 
--- Group heading color: EllesmereUI's accent when themed, else gold.
+-- Group heading color, before brightness: by default EllesmereUI's accent when
+-- themed, else gold.
 local function HeaderColor()
+    local choice = db.headingColor
+    if choice == "white" or choice == "name" then return 1, 1, 1 end
+    if choice == "class" then
+        local _, token = UnitClass("player")
+        local colors = CUSTOM_CLASS_COLORS or RAID_CLASS_COLORS
+        local c = token and colors and colors[token]
+        if c then return c.r, c.g, c.b end
+        return 1, 1, 1
+    end
     if euiSkin and euiSkin.IsEnabled() then return euiSkin.GetAccentColor() end
     return 1, 0.82, 0
+end
+
+-- Second line color for a friend whose name is r, g, b.
+local SUB_GREYS = { grey = 0.5, lightgrey = 0.75, white = 1 }
+local function SubColor(r, g, b)
+    local choice = db.subColor
+    if choice == "name" then
+        r, g, b = r * 0.75, g * 0.75, b * 0.75
+    else
+        local v = SUB_GREYS[choice] or 0.5
+        r, g, b = v, v, v
+    end
+    return AdjustColor(r, g, b, db.subBrightness)
 end
 
 -- Set by each group heading for the friends listed after it (rows are set up in order).
@@ -1175,12 +1229,14 @@ local function SetupHeaderRow(row, e)
     local function width()
         return fs.GetUnboundedStringWidth and fs:GetUnboundedStringWidth() or fs:GetStringWidth()
     end
-    local rest = ("%s |cff999999(%d)|r"):format(e.header, e.count)
+    local countColor = ColorCode(AdjustColor(0.6, 0.6, 0.6, db.nameBrightness))
+    local rest = ("%s %s(%d)|r"):format(e.header, countColor, e.count)
     fs:SetText(rest)
     local restWidth = width()
     fs:SetText((e.collapsed and "+ " or "- ") .. rest)
     groupLineX = HEADING_X + (width() - restWidth) + 2
-    row.heading:SetTextColor(HeaderColor())
+    local hr, hg, hb = HeaderColor()
+    row.heading:SetTextColor(AdjustColor(hr, hg, hb, db.nameBrightness))
     row.heading:Show()
     row.groupLine:Hide()
     row.sub:Hide()
@@ -1205,14 +1261,15 @@ local function SetupFriendRow(row, e)
     local suffix = ""
     if db.showLevel and d.level and d.level > 0 then suffix = (" [%d]"):format(d.level) end
     row.name:SetText(HeadingText(d) .. suffix .. StatusTag(d.afk, d.dnd))
+    local r, g, b = 1, 1, 1
     if d.className then
-        row.name:SetTextColor(ClassColor(d.className))
+        r, g, b = ClassColor(d.className)
     elseif d.isBNet then
-        row.name:SetTextColor(0.51, 0.77, 1) -- Battle.net blue: online, but not in WoW
-    else
-        row.name:SetTextColor(1, 1, 1)
+        r, g, b = 0.51, 0.77, 1 -- Battle.net blue: online, but not in WoW
     end
+    row.name:SetTextColor(AdjustColor(r, g, b, db.nameBrightness))
 
+    row.sub:SetTextColor(SubColor(r, g, b))
     row.sub:SetText(sub or "")
     row.sub:SetShown(sub ~= nil)
 
@@ -1419,6 +1476,14 @@ local OPTIONS = {
     { page = "Display", key = "fgOpacity", kind = "slider", min = 20, max = 100, step = 5, label = "Text opacity",
       tooltip = "How solid the title, names and buttons are, in percent.",
       onChange = function() ApplySize() end },
+    { page = "Display", key = "nameBrightness", kind = "slider", min = 50, max = 150, step = 5, label = "Name brightness",
+      tooltip = "Brightness of friends' names and the group headings, in percent. Below 100 darkens them; above 100 blends them towards white, so class colors stay recognisable." },
+    { page = "Display", key = "subColor", kind = "choice", choices = SUB_COLORS, label = "Second line color",
+      tooltip = "Color of the line under each friend's name. \"Same as name\" uses a dimmer version of the friend's name color." },
+    { page = "Display", key = "subBrightness", kind = "slider", min = 50, max = 150, step = 5, label = "Second line brightness",
+      tooltip = "Brightness of the second line, in percent, applied to the color chosen above. Above 100 blends it towards white." },
+    { page = "Display", key = "headingColor", kind = "choice", choices = HEADING_COLORS, label = "Group heading color",
+      tooltip = "Color of the FriendGroups group headings. Default is gold, or your EllesmereUI accent color. Name brightness applies to headings too." },
     { page = "Display", key = "headingField", kind = "choice", choices = NAME_FIELDS, label = "Name line",
       tooltip = "What to show on the first line of each friend. If a friend doesn't have it (character friends have no real name or BattleTag), the fallbacks below are tried, and then the character name." },
     { page = "Display", key = "headingField2", kind = "choice", choices = NAME_FALLBACKS, label = "Name line fallback",
